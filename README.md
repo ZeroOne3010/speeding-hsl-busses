@@ -60,15 +60,15 @@ Relies on the following libraries:
 
 ## Statistics
 
-The website shows completed weeks (Monday–Sunday) and months in Helsinki time. Browse earlier periods in the archive.
+The bot stores one frozen JSON report per completed Helsinki-time week and month in `stats_snapshots`. Missing historical reports are generated on startup. The website renders these reports in the browser.
 
-For a local preview using a copy of the database:
+Local preview (use a database copy):
 
 ```sh
 npm run build
-node -e 'require("./dist/stats").startStatsServer(process.argv[1], 3000)' /path/to/copy.db
+node -e 'const s=require("./dist/stats"); s.backfillSnapshots(process.argv[1]); s.startStatsServer(process.argv[1],3000)' /path/to/copy.db
 ```
 
-Open http://localhost:3000.
+Open http://localhost:3000. Export JSON files with `node dist/stats-export.js /path/to/copy.db stats-cache`. Bundled files in `stats-cache/week/` and `stats-cache/month/` take precedence over SQLite.
 
-On Fly.io, the bot serves the website on port 3000. To enable automatic Bluesky summaries, set `STATS_PUBLIC_URL` to the site's HTTPS URL, `STATS_POST_FROM` to the first eligible period end date (YYYY-MM-DD, exclusive period end in Helsinki time), and `STATS_POST_ENABLED=true`. Only newly completed weeks and months are posted, at most once per period.
+On Fly.io, the site runs on port 3000. For new Bluesky summaries, set `STATS_PUBLIC_URL`, `STATS_POST_FROM` (first eligible end date, YYYY-MM-DD) and `STATS_POST_ENABLED=true`.

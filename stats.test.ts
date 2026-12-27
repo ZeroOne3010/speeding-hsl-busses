@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import Database from "better-sqlite3";
 import { BskyAgent } from "@atproto/api";
-import { periodFor, latestClosed, readReport, readReports, periodsInYear, publishablePeriods, renderPage, reportKey, postText, publishReport, startStatsServer } from "./stats";
+import { periodFor, latestClosed, readReport, readReports, periodsInYear, publishablePeriods, backfillSnapshots, loadSnapshot, listSnapshots, exportSnapshots, reportKey, postText, publishReport, startStatsServer } from "./stats";
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(),"puksun-test-"));
@@ -22,7 +22,7 @@ function fixture() {
     ["52",99,null]
   ]) insert.run(line,speed,ts);
   db.close();
-  return {file,period,cleanup:()=>rmSync(dir,{recursive:true,force:true})};
+  return {file,period,dir,cleanup:()=>rmSync(dir,{recursive:true,force:true})};
 }
 
 test("complete Helsinki week/month boundaries including DST",()=>{
@@ -44,16 +44,9 @@ test("one retained passing per row; strict threshold and exclusive end; coverage
     assert.equal(report.daysObserved,3);
     assert.equal(report.daysInPeriod,30);
     assert.deepEqual(report.lines.find(l=>l.line==="52"),{line:"52",n:2,over30:1,over33:0,max:30.1});
-    const page=renderPage(report,period);
-    assert.match(page,/&lt;escaped&gt;/);
-    assert.doesNotMatch(page,/<escaped>/);
-    assert.match(page,/3\/30 päivältä/);
-    assert.match(page,/80 %/);
-    assert.match(page,/40 %/);
     assert.match(postText(report,"https://puksunbussit.example"),/https:\/\/puksunbussit.example\/\?period=month&start=2026-11-01/);
     const empty=readReport(file,periodFor("month","2026-09-01"));
     assert.equal(empty.total.max,null);
-    assert.match(renderPage(empty,period),/Ei tallennettuja ohituksia/);
   } finally {cleanup();}
 });
 
@@ -93,9 +86,11 @@ test("stable valid TID per period, including week/month ending at same midnight"
 });
 
 test("publishing never duplicates a report on a fresh client and does not post empty periods",async()=>{
-  const {file,period,cleanup}=fixture();
+  const {file,period,dir,cleanup}=fixture();
   try {
-    const report=readReport(file,period), records=new Map<string,any>();
+    const cache=join(dir,"cache");
+    backfillSnapshots(file,cache,Date.parse("2026-12-27T16:00:00Z"));
+    const report=loadSnapshot(file,"month",period.start,cache)!, records=new Map<string,any>();
     let uploads=0;
     const mock=()=>({session:{did:"did:plc:test"},api:{com:{atproto:{repo:{
       getRecord:async({rkey}:{rkey:string})=>{if(!records.has(rkey))throw {error:"RecordNotFound"};return records.get(rkey)},
@@ -113,31 +108,82 @@ test("publishing never duplicates a report on a fresh client and does not post e
   } finally {cleanup();}
 });
 
-test("actual HTTP site shows chosen month, navigates, refuses future and invalid dates, never writes",async()=>{
-  const {file,cleanup}=fixture();
-  const server=startStatsServer(file,0);
+test("frozen snapshots never change after raw observations change; backfill is idempotent and extends",()=>{
+  const {file,period,dir,cleanup}=fixture();
+  const cache=join(dir,"cache"), now=Date.parse("2026-12-27T16:00:00Z");
+  try {
+    assert.ok(backfillSnapshots(file,cache,now).generated>0);
+    const original=loadSnapshot(file,"month",period.start,cache)!;
+    assert.equal(original.total.n,5);
+    assert.equal(original.schemaVersion,1);
+    assert.equal(original.generatedAt,new Date(now).toISOString());
+    const db=new Database(file);
+    db.prepare("INSERT INTO buses VALUES(?,?,?)").run("52",55,period.from+10);
+    db.prepare("INSERT INTO buses VALUES(?,?,?)").run("52",40,periodFor("month","2026-12-01").from+20);
+    db.close();
+    assert.equal(readReport(file,period).total.n,6);
+    assert.equal(backfillSnapshots(file,cache,now).generated,0);
+    assert.deepEqual(loadSnapshot(file,"month",period.start,cache),original);
+    assert.equal(loadSnapshot(file,"month","2026-12-01",cache),null);
+    const january=Date.parse("2027-01-01T10:00:00Z");
+    assert.ok(backfillSnapshots(file,cache,january).generated>0);
+    assert.equal(loadSnapshot(file,"month","2026-12-01",cache)!.total.n,2);
+    assert.deepEqual(loadSnapshot(file,"month",period.start,cache),original);
+  } finally {cleanup();}
+});
+
+test("exported JSON is preferred without opening SQLite, including after a raw DB change",()=>{
+  const {file,period,dir,cleanup}=fixture(), cache=join(dir,"cache");
+  try {
+    backfillSnapshots(file,cache,Date.parse("2026-12-27T16:00:00Z"));
+    const snapshot=loadSnapshot(file,"month",period.start,cache)!;
+    const count=exportSnapshots(file,cache,cache);
+    assert.ok(count>0);
+    assert.deepEqual(JSON.parse(readFileSync(join(cache,"month",period.start+".json"),"utf8")),snapshot);
+    const broken=join(dir,"not-a-database");
+    writeFileSync(broken,"not SQLite");
+    assert.deepEqual(loadSnapshot(broken,"month",period.start,cache),snapshot);
+    assert.deepEqual(loadSnapshot(join(dir,"nonexistent"),"month",period.start,cache),snapshot);
+    assert.equal(listSnapshots(join(dir,"nonexistent"),cache).length,count);
+    assert.equal(backfillSnapshots(file,cache,Date.parse("2026-12-27T16:00:00Z")).generated,0);
+    assert.equal(exportSnapshots(file,cache,cache),count);
+  } finally {cleanup();}
+});
+
+test("HTTP serves frozen JSON plus static client, and never generates on a request",async()=>{
+  const {file,period,dir,cleanup}=fixture(),cache=join(dir,"cache");
+  const server=startStatsServer(file,0,"127.0.0.1",cache);
   try {
     await once(server,"listening");
     const addr=server.address(); assert.ok(addr && typeof addr==="object");
     const base="http://127.0.0.1:"+addr.port;
+    const jsonUrl=base+"/data/month/2026-11-01.json";
+    assert.equal((await fetch(jsonUrl)).status,404);
+    assert.equal(listSnapshots(file,cache).length,0);
     const response=await fetch(base+"/?period=month&start=2026-11-01");
     assert.equal(response.status,200);
     const page=await response.text();
-    assert.match(page,/Linja 52/); assert.match(page,/80 %/);
-    assert.match(page,/period=month&amp;start=2026-10-01/);
-    assert.match(page,/period=month&amp;year=2026/);
-    const archive=await fetch(base+"/?period=month&year=2026");
-    assert.equal(archive.status,200);
-    const archivePage=await archive.text();
-    assert.match(archivePage,/Arkisto · 2026/);
-    assert.match(archivePage,/period=month&amp;start=2026-11-01/);
-    assert.match(archivePage,/period=month&amp;start=2026-01-01/);
-    assert.match(archivePage,/80 %/);
-    assert.equal((await fetch(base+"/?period=month&year=2099")).status,400);
-    assert.equal((await fetch(base+"/?period=month&year=2026&start=2026-11-01")).status,400);
-    assert.equal((await fetch(base+"/?period=month&start=2099-01-01")).status,400);
-    assert.equal((await fetch(base+"/?period=month&start=2026-02-30")).status,400);
-    assert.equal((await fetch(base+"/?period=month&start=2026-11-01",{method:"POST"})).status,405);
+    assert.match(page,/stats.js/);
+    const js=await fetch(base+"/stats.js"); assert.equal(js.status,200);
+    assert.match(await js.text(),/renderArchive/);
+    assert.equal((await fetch(base+"/stats.css")).status,200);
+    backfillSnapshots(file,cache,Date.parse("2026-12-27T16:00:00Z"));
+    const snapshotResponse=await fetch(jsonUrl);
+    assert.equal(snapshotResponse.status,200);
+    assert.match(snapshotResponse.headers.get("cache-control")??"",/immutable/);
+    const snapshot=await snapshotResponse.json() as any;
+    assert.equal(snapshot.total.n,5);
+    assert.equal(snapshot.lines.find((l:any)=>l.line==="<escaped>").n,1);
+    const index=await (await fetch(base+"/data/index.json")).json() as any[];
+    assert.equal(index.find(r=>r.url==="/data/month/2026-11-01.json")?.total.n,5);
+    assert.equal((await fetch(base+"/data/month/2026-02-30.json")).status,400);
+    assert.equal((await fetch(base+"/data/month/2099-01-01.json")).status,404);
+    assert.equal((await fetch(jsonUrl,{method:"POST"})).status,405);
     assert.equal((await fetch(base+"/database")).status,404);
+    exportSnapshots(file,cache,cache);
+    rmSync(file);
+    assert.deepEqual(await (await fetch(jsonUrl)).json(),snapshot);
+    assert.equal((await fetch(base+"/data/index.json")).status,200);
+    assert.equal(existsSync(file),false);
   } finally {server.close(); cleanup();}
 });
