@@ -3,21 +3,15 @@
 const HELSINKI_TIME_ZONE = "Europe/Helsinki";
 const SECONDS_PER_HOUR = 3600;
 const REPORT_GRACE_MS = 15 * 60 * 1000;
-const MIN_LINE_PASSINGS = 5;
+const MIN_PASSINGS_TO_DISPLAY = 5;
 
 const query = new URLSearchParams(location.search);
 const selectedPeriodKind = query.get("period") === "month" ? "month" : "week";
 const reportContainer = document.getElementById("report");
 const periodNavigation = document.getElementById("modes");
 const dateFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC" });
-const monthFormat = new Intl.DateTimeFormat("fi-FI", {
-  timeZone: "UTC",
-  month: "long",
-  year: "numeric"
-});
-const numberFormat = new Intl.NumberFormat("fi-FI", {
-  maximumFractionDigits: 1
-});
+const monthFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC", month: "long", year: "numeric" });
+const numberFormat = new Intl.NumberFormat("fi-FI", { maximumFractionDigits: 1 });
 const localDateFormat = new Intl.DateTimeFormat("en-CA", {
   timeZone: HELSINKI_TIME_ZONE,
   year: "numeric",
@@ -132,24 +126,9 @@ const createThresholdRow = (counts) => {
 };
 
 const SPEED_CATEGORIES = [
-  {
-    label: "≤ 30",
-    className: "ok",
-    color: "#1c8763",
-    count: (counts) => counts.n - counts.over30
-  },
-  {
-    label: ">30–33",
-    className: "mild",
-    color: "#e8bc5c",
-    count: (counts) => counts.over30 - counts.over33
-  },
-  {
-    label: "> 33 km/h",
-    className: "fast",
-    color: "#b33442",
-    count: (counts) => counts.over33
-  }
+  { label: "≤ 30", className: "ok", color: "#1c8763", count: (counts) => counts.n - counts.over30 },
+  { label: ">30–33", className: "mild", color: "#e8bc5c", count: (counts) => counts.over30 - counts.over33 },
+  { label: "> 33 km/h", className: "fast", color: "#b33442", count: (counts) => counts.over33 }
 ];
 
 const createComplianceBar = (counts) => {
@@ -286,8 +265,8 @@ const summarizeHistogram = (histogram) => {
   return {
     n,
     peakSpeeds: peaks,
-    median: n >= MIN_LINE_PASSINGS ? calculateQuantile(peaks, 0.5) : null,
-    p95: n >= MIN_LINE_PASSINGS ? calculateQuantile(peaks, 0.95) : null
+    median: n >= MIN_PASSINGS_TO_DISPLAY ? calculateQuantile(peaks, 0.5) : null,
+    p95: n >= MIN_PASSINGS_TO_DISPLAY ? calculateQuantile(peaks, 0.95) : null
   };
 };
 
@@ -301,10 +280,7 @@ const summarizeGroups = (groups) => {
       hours[hour].set(speed, (hours[hour].get(speed) ?? 0) + count);
     }
   }
-  return {
-    total: summarizeHistogram(total),
-    hours: hours.map(summarizeHistogram)
-  };
+  return { total: summarizeHistogram(total), hours: hours.map(summarizeHistogram) };
 };
 
 const createSpeedChart = (series) => {
@@ -358,23 +334,11 @@ const createSpeedChart = (series) => {
         previousHour = hour;
       }
       const style = metric === "p95" ? "chart-p95" : "chart-median";
-      chart.append(
-        createSvgElement("path", {
-          d: path,
-          class: style,
-          stroke: color,
-          fill: "none"
-        })
-      );
+      chart.append(createSvgElement("path", { d: path, class: style, stroke: color, fill: "none" }));
       for (let hour = 0; hour < hours.length; hour++) {
         const value = hours[hour][metric];
         if (value === null) continue;
-        const point = createSvgElement("circle", {
-          cx: x(hour),
-          cy: y(value),
-          r: 2.8,
-          fill: color
-        });
+        const point = createSvgElement("circle", { cx: x(hour), cy: y(value), r: 2.8, fill: color });
         point.append(
           createSvgElement(
             "title",
@@ -400,22 +364,21 @@ const createSpeedChart = (series) => {
 
 // A common colour key makes separate north/south heatmaps directly comparable.
 const HEATMAP_LEVELS = [
-  { minimum: 0, label: "0 %" },
-  { minimum: 0, label: ">0–<1 %" },
-  { minimum: 1, label: "1–<3 %" },
-  { minimum: 3, label: "3–<7 %" },
-  { minimum: 7, label: "7–<15 %" },
-  { minimum: 15, label: "15–<30 %" },
-  { minimum: 30, label: "≥30 %" }
+  { minimumPercent: 0, label: "0 %" },
+  { minimumPercent: 0, label: ">0–<1 %" },
+  { minimumPercent: 1, label: "1–<3 %" },
+  { minimumPercent: 3, label: "3–<7 %" },
+  { minimumPercent: 7, label: "7–<15 %" },
+  { minimumPercent: 15, label: "15–<30 %" },
+  { minimumPercent: 30, label: "≥30 %" }
 ];
 
-const getHeatmapLevel = (share) => {
-  if (share === 0) return 0;
-  let level = 1;
-  for (let i = 2; i < HEATMAP_LEVELS.length; i++) {
-    if (share >= HEATMAP_LEVELS[i].minimum) level = i;
+const getHeatmapLevel = (sharePercent) => {
+  if (sharePercent === 0) return 0;
+  for (let level = HEATMAP_LEVELS.length - 1; level > 0; level--) {
+    if (sharePercent >= HEATMAP_LEVELS[level].minimumPercent) return level;
   }
-  return level;
+  return 0;
 };
 
 const binPeakSpeeds = (peakSpeeds) => {
@@ -435,13 +398,13 @@ const createHeatmapLegend = () => {
     item.append(swatch, label);
     legend.append(item);
   });
-  const unknown = createElement("span");
-  unknown.append(createElement("i", "×", "heatmap-no-data"), "Alle 5 ohitusta");
-  legend.append(unknown);
+  const sparseHours = createElement("span");
+  sparseHours.append(createElement("i", "×", "heatmap-no-data"), "Alle 5 ohitusta");
+  legend.append(sparseHours);
   return legend;
 };
 
-const createSpeedHeatmap = ({ label, color, hours }, maximumSpeed) => {
+const createSpeedHeatmap = ({ label, color, hours }, speedAxisMaximum) => {
   const container = createElement("div", undefined, "heatmap-panel");
   const heading = createElement("strong", label);
   heading.style.color = color;
@@ -455,15 +418,24 @@ const createSpeedHeatmap = ({ label, color, hours }, maximumSpeed) => {
     bottom = 36;
   const baseline = height - bottom;
   const cellWidth = (width - left - right) / 24;
-  const cellHeight = (baseline - top) / maximumSpeed;
-  const x = (hour) => left + hour * cellWidth;
-  const y = (speed) => baseline - speed * cellHeight;
+  const cellHeight = (baseline - top) / speedAxisMaximum;
+  const hourX = (hour) => left + hour * cellWidth;
+  const speedY = (speed) => baseline - speed * cellHeight;
   const chart = createSvgElement("svg", {
     viewBox: "0 0 " + width + " " + height,
     role: "img",
     "aria-label": label + ": ohitusten nopeusjakauma kellonajan mukaan",
     class: "speed-heatmap"
   });
+
+  const addHeatmapCell = (attributes, description) => {
+    const cell = createSvgElement("rect", attributes);
+    cell.append(createSvgElement("title", {}, description));
+    cell.addEventListener("click", () => {
+      detail.textContent = description;
+    });
+    chart.append(cell);
+  };
 
   chart.append(
     createSvgElement("rect", {
@@ -475,26 +447,23 @@ const createSpeedHeatmap = ({ label, color, hours }, maximumSpeed) => {
     })
   );
   hours.forEach(({ n, peakSpeeds }, hour) => {
-    const clock = String(hour).padStart(2, "0") + ":00";
-    if (n < MIN_LINE_PASSINGS) {
-      const blank = createSvgElement("rect", {
-        x: x(hour),
-        y: top,
-        width: cellWidth,
-        height: baseline - top,
-        class: "heatmap-no-data"
-      });
-      const description = clock + " · " + formatNumber(n) + " ohitusta, ei riittävästi mittauksia";
-      blank.append(createSvgElement("title", {}, description));
-      blank.addEventListener("click", () => {
-        detail.textContent = description;
-      });
+    const hourLabel = String(hour).padStart(2, "0") + ":00";
+    if (n < MIN_PASSINGS_TO_DISPLAY) {
+      addHeatmapCell(
+        {
+          x: hourX(hour),
+          y: top,
+          width: cellWidth,
+          height: baseline - top,
+          class: "heatmap-no-data"
+        },
+        label + " · " + hourLabel + " · " + formatNumber(n) + " ohitusta, ei riittävästi mittauksia"
+      );
       chart.append(
-        blank,
         createSvgElement(
           "text",
           {
-            x: x(hour) + cellWidth / 2,
+            x: hourX(hour) + cellWidth / 2,
             y: top + 14,
             "text-anchor": "middle",
             class: "heatmap-missing-mark"
@@ -505,39 +474,27 @@ const createSpeedHeatmap = ({ label, color, hours }, maximumSpeed) => {
       return;
     }
     for (const [bin, count] of binPeakSpeeds(peakSpeeds)) {
-      const share = percentage(count, n);
+      const sharePercent = percentage(count, n);
+      const shareLabel = sharePercent < 0.1 ? "<0,1" : formatNumber(sharePercent);
+      const speedBinLabel = bin + "–<" + (bin + 1) + " km/h";
+      const passingCount = formatNumber(count) + "/" + formatNumber(n);
       const description =
-        label +
-        " · " +
-        clock +
-        " · " +
-        bin +
-        "–<" +
-        (bin + 1) +
-        " km/h: " +
-        formatNumber(count) +
-        "/" +
-        formatNumber(n) +
-        " ohitusta (" +
-        (share < 0.1 ? "<0,1" : formatNumber(share)) +
-        " %)";
-      const cell = createSvgElement("rect", {
-        x: x(hour),
-        y: y(bin + 1),
-        width: cellWidth,
-        height: cellHeight,
-        class: "heatmap-cell heatmap-level-" + getHeatmapLevel(share)
-      });
-      cell.append(createSvgElement("title", {}, description));
-      cell.addEventListener("click", () => {
-        detail.textContent = description;
-      });
-      chart.append(cell);
+        label + " · " + hourLabel + " · " + speedBinLabel + ": " + passingCount + " ohitusta (" + shareLabel + " %)";
+      addHeatmapCell(
+        {
+          x: hourX(hour),
+          y: speedY(bin + 1),
+          width: cellWidth,
+          height: cellHeight,
+          class: "heatmap-cell heatmap-level-" + getHeatmapLevel(sharePercent)
+        },
+        description
+      );
     }
   });
 
-  for (let speed = 0; speed <= maximumSpeed; speed += 10) {
-    const yPosition = y(speed);
+  for (let speed = 0; speed <= speedAxisMaximum; speed += 10) {
+    const yPosition = speedY(speed);
     chart.append(
       createSvgElement(
         "text",
@@ -566,7 +523,7 @@ const createSpeedHeatmap = ({ label, color, hours }, maximumSpeed) => {
       createSvgElement(
         "text",
         {
-          x: x(hour) + cellWidth / 2,
+          x: hourX(hour) + cellWidth / 2,
           y: height - 12,
           "text-anchor": "middle"
         },
@@ -582,12 +539,12 @@ const createSpeedHeatmap = ({ label, color, hours }, maximumSpeed) => {
 const createSpeedHeatmaps = (series) => {
   const section = createElement("section", undefined, "heatmaps");
   // Include all measured peaks, including the 100 km/h boundary, on one shared scale.
-  const peaks = series.flatMap(({ hours }) =>
-    hours.filter(({ n }) => n >= MIN_LINE_PASSINGS).map(({ peakSpeeds }) => peakSpeeds[peakSpeeds.length - 1][0])
+  const hourlyPeaks = series.flatMap(({ hours }) =>
+    hours.filter(({ n }) => n >= MIN_PASSINGS_TO_DISPLAY).map(({ peakSpeeds }) => peakSpeeds[peakSpeeds.length - 1][0])
   );
-  const maximumSpeed = Math.max(50, Math.ceil((Math.floor(Math.max(0, ...peaks)) + 1) / 10) * 10);
+  const speedAxisMaximum = Math.max(50, Math.ceil((Math.floor(Math.max(0, ...hourlyPeaks)) + 1) / 10) * 10);
   const panels = createElement("div", undefined, "heatmap-panels");
-  for (const direction of series) panels.append(createSpeedHeatmap(direction, maximumSpeed));
+  for (const direction of series) panels.append(createSpeedHeatmap(direction, speedAxisMaximum));
   section.append(
     createElement("h3", "Nopeusjakauma kellonajan mukaan"),
     createElement(
@@ -650,7 +607,7 @@ const renderTimeOfDay = (report) => {
   const section = createElement("section", undefined, "lines");
   const lineFilter = createSelect("speed-line", "Linja", [
     ["", "Kaikki linjat"],
-    ...report.lines.filter((line) => line.n >= MIN_LINE_PASSINGS).map((line) => [line.line, line.line])
+    ...report.lines.filter((line) => line.n >= MIN_PASSINGS_TO_DISPLAY).map((line) => [line.line, line.line])
   ]);
   const directionFilter = createSelect("speed-direction", "Suunta", [
     ["all", "Kaikki suunnat"],
@@ -675,12 +632,7 @@ const renderTimeOfDay = (report) => {
     );
     const direction = directionFilter.select.value;
     const directions = direction === "compare" ? ["N", "S"] : [direction];
-    const labels = {
-      all: "Kaikki suunnat",
-      N: "Pohjoiseen",
-      S: "Etelään",
-      unknown: "Tuntematon"
-    };
+    const labels = { all: "Kaikki suunnat", N: "Pohjoiseen", S: "Etelään", unknown: "Tuntematon" };
     const colors = {
       all: "var(--chart-north)",
       N: "var(--chart-north)",
@@ -777,13 +729,7 @@ const createHourlyOverview = (report) => {
     ),
     createSvgElement(
       "text",
-      {
-        x: width - padding,
-        y: height - 4,
-        fill: "var(--muted)",
-        "font-size": 20,
-        "text-anchor": "end"
-      },
+      { x: width - padding, y: height - 4, fill: "var(--muted)", "font-size": 20, "text-anchor": "end" },
       formatDate(lastDateOfPeriod(period.end))
     )
   );
@@ -905,7 +851,7 @@ const renderLineStats = (report, scaleMaximum) => {
     createRangeLegend(scaleMaximum),
     createSpeedLegend()
   );
-  const visibleLines = report.lines.filter((line) => line.n >= MIN_LINE_PASSINGS);
+  const visibleLines = report.lines.filter((line) => line.n >= MIN_PASSINGS_TO_DISPLAY);
   for (const line of visibleLines) {
     const item = createElement("div", undefined, "line");
     item.append(
@@ -966,10 +912,7 @@ const renderReport = (report) => {
     renderHourlyTraffic(report),
     createElement(
       "p",
-      "Tilastot laadittu " +
-        new Date(report.generatedAt).toLocaleString("fi-FI", {
-          timeZone: HELSINKI_TIME_ZONE
-        }),
+      "Tilastot laadittu " + new Date(report.generatedAt).toLocaleString("fi-FI", { timeZone: HELSINKI_TIME_ZONE }),
       "muted"
     )
   );
