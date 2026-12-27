@@ -57,3 +57,18 @@ Relies on the following libraries:
 * MQTT.js: [GitHub](https://github.com/mqttjs/MQTT.js) / [npm](https://www.npmjs.com/package/mqtt)
 * AT Protocol API: [GitHub](https://github.com/bluesky-social/atproto) / [npm](https://www.npmjs.com/package/@atproto/api)
 * chartjs-node-canvas: [GitHub](https://github.com/SeanSobey/ChartjsNodeCanvas) / [npm](https://www.npmjs.com/package/chartjs-node-canvas)
+
+## Statistics
+
+The bot stores one frozen JSON report per completed Helsinki-time week and month in `stats_snapshots`. Missing historical reports are generated on startup. Reports contain peak-speed distributions by line and time of day, and chronological hourly counts. Hours use the start of each passing. The website renders these reports in the browser.
+
+Local preview (use a database copy):
+
+```sh
+npm run build
+node dist/stats-preview.js /path/to/copy.db
+```
+
+Open http://localhost:3000. Export JSON files with `node dist/stats-export.js /path/to/copy.db stats-cache`. Bundled files in `stats-cache/week/` and `stats-cache/month/` take precedence over SQLite.
+
+On Fly.io, the site runs on port 3000. For new Bluesky summaries, set `STATS_PUBLIC_URL`, `STATS_POST_FROM` (first eligible end date, YYYY-MM-DD) and `STATS_POST_ENABLED=true`.

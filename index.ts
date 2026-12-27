@@ -16,6 +16,9 @@ import { createConsoleDebugSink } from "./sinks/console-debug";
 import { createDiskSink } from "./sinks/disk";
 import { createSqliteSink } from "./sinks/sqlite";
 import { ObservationSink, OutputSink } from "./sinks/types";
+import { startSnapshotJob } from "./stats-store";
+import { startStatsServer } from "./stats-server";
+import { startStatsPublisher } from "./stats-bluesky";
 
 const vehicles: Record<string, VehicleData> = {};
 const boundingBox = {
@@ -48,6 +51,29 @@ const devImageOutputDir = process.env.DEV_IMAGE_OUTPUT_DIR;
 const sqliteDbPath = process.env.SQLITE_DB_PATH ?? "/data/hsl-bus-observations.db";
 const debugEnabled = process.env.DEBUG === 'true' || process.env.DEBUG === '1';
 const hasCredentials = Boolean(user && password);
+const statsPort = Number(process.env.STATS_HTTP_PORT);
+const statsServerEnabled = Number.isInteger(statsPort) && statsPort > 0 && statsPort <= 65535;
+const statsPublisherEnabled = process.env.STATS_POST_ENABLED === "true";
+
+if (statsServerEnabled || statsPublisherEnabled) {
+  startSnapshotJob(sqliteDbPath);
+}
+if (statsServerEnabled) {
+  startStatsServer(sqliteDbPath, statsPort, "0.0.0.0");
+}
+if (statsPublisherEnabled) {
+  const statsPublicUrl = process.env.STATS_PUBLIC_URL;
+  const statsPostFrom = process.env.STATS_POST_FROM;
+  if (user && password && statsPublicUrl && statsPostFrom) {
+    try {
+      startStatsPublisher(sqliteDbPath, user, password, statsPublicUrl, statsPostFrom);
+    } catch (error) {
+      console.error("Stats publisher disabled: invalid STATS_POST_FROM", error);
+    }
+  } else {
+    console.error("Stats publisher disabled: missing credentials, STATS_PUBLIC_URL or STATS_POST_FROM");
+  }
+}
 
 const sinks: OutputSink[] = [];
 const observationSinks: ObservationSink[] = [];

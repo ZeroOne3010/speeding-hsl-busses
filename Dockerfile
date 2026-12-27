@@ -43,6 +43,8 @@ RUN npm ci --omit=dev
 
 # Copy built application
 COPY --from=build /app/dist /app/dist
+COPY --from=build /app/stats-site /app/stats-site
+COPY --from=build /app/stats-cache /app/stats-cache
 
 # Copy supervisor configuration
 COPY supervisord.conf /etc/supervisor/supervisord.conf
