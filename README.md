@@ -66,7 +66,7 @@ Local preview (use a database copy):
 
 ```sh
 npm run build
-node -e 'const s=require("./dist/stats"); s.backfillSnapshots(process.argv[1]); s.startStatsServer(process.argv[1],3000)' /path/to/copy.db
+node dist/stats-preview.js /path/to/copy.db
 ```
 
 Open http://localhost:3000. Export JSON files with `node dist/stats-export.js /path/to/copy.db stats-cache`. Bundled files in `stats-cache/week/` and `stats-cache/month/` take precedence over SQLite.
