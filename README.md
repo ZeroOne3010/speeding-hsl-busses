@@ -60,7 +60,7 @@ Relies on the following libraries:
 
 ## Statistics
 
-The bot stores one frozen JSON report per completed Helsinki-time week and month in `stats_snapshots`. Missing historical reports are generated on startup. The website renders these reports in the browser.
+The bot stores one frozen JSON report per completed Helsinki-time week and month in `stats_snapshots`. Missing historical reports are generated on startup. Reports contain peak-speed distributions by line and time of day, and chronological hourly counts. Hours use the start of each passing. The website renders these reports in the browser.
 
 Local preview (use a database copy):
 

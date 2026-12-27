@@ -8,8 +8,22 @@ import { ChartJSNodeCanvas } from "chartjs-node-canvas";
 export type PeriodKind = "week" | "month";
 type Period = { kind: PeriodKind; start: string; end: string; from: number; to: number };
 type Count = { n: number; over30: number; over33: number; max: number | null };
-type LineCount = Count & { line: string };
-export type Report = { period: Period; total: Count; lines: LineCount[]; daysObserved: number; daysInPeriod: number };
+// Sparse histogram of stored peak speeds: [km/h, passing count].
+export type Histogram = [number,number][];
+type Distribution = Count & { peakSpeeds: Histogram };
+type LineCount = Distribution & { line: string };
+type HourOfDay = Distribution & { hour: number };
+// Unix seconds at the start of the actual hour; repeated DST hours stay distinct.
+type HourBucket = Count & { start: number };
+export type Report = {
+  period: Period;
+  total: Distribution;
+  lines: LineCount[];
+  timeOfDay: HourOfDay[];
+  hourly: HourBucket[];
+  daysObserved: number;
+  daysInPeriod: number;
+};
 
 const dateFormat = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Helsinki", year: "numeric", month: "2-digit", day: "2-digit" });
 const localDate = (ms: number) => {
@@ -58,12 +72,22 @@ const formatPercent = (n: number, total: number) => total ? percent(n, total).to
 const formatNumber = (n: number) => n.toLocaleString("fi-FI", { maximumFractionDigits: 1 });
 
 const emptyCount = (): Count => ({ n: 0, over30: 0, over33: 0, max: null });
+type DistributionAccumulator = Count & { histogram: Map<number,number> };
+const emptyDistribution = (): DistributionAccumulator => ({...emptyCount(),histogram:new Map()});
+const finishDistribution = ({histogram,...count}:DistributionAccumulator): Distribution => ({
+  ...count, peakSpeeds:[...histogram.entries()].sort((a,b)=>a[0]-b[0])
+});
 const add = (count: Count, speed: number) => {
   count.n++;
   if (speed > 30) count.over30++;
   if (speed > 33) count.over33++;
   count.max = Math.max(count.max ?? 0, speed);
 };
+const addDistribution = (count:DistributionAccumulator,speed:number) => {
+  add(count,speed);
+  count.histogram.set(speed,(count.histogram.get(speed)??0)+1);
+};
+const hourFormat = new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Helsinki",hour:"2-digit",hourCycle:"h23"});
 
 // Include any completed week overlapping the requested calendar year, even
 // the week that began in December of the previous year.
@@ -88,7 +112,8 @@ export function readReports(dbPath: string, periods: Period[]): Report[] {
   const accum = periods.map(period => {
     const days: number[] = [];
     for (let day=period.start;day<period.end;day=shiftDay(day,1)) days.push(midnight(day));
-    return {period,total:emptyCount(),byLine:new Map<string,LineCount>(),days,seen:new Set<number>()};
+    return {period,total:emptyDistribution(),byLine:new Map<string,DistributionAccumulator>(),
+      byHour:new Map<number,DistributionAccumulator>(),hourly:new Map<number,Count>(),days,seen:new Set<number>()};
   });
   const locate = (length: number, predicate:(index:number)=>boolean) => {
     let lo=0, hi=length;
@@ -98,17 +123,29 @@ export function readReports(dbPath: string, periods: Period[]): Report[] {
   const db = new Database(dbPath, { readonly: true, fileMustExist: true, timeout: 1000 });
   try {
     const rows = db.prepare("SELECT line, max_speed_kph AS speed, first_observed_at AS timestamp FROM buses WHERE first_observed_at >= ? AND first_observed_at < ? AND max_speed_kph > 0").iterate(periods[0].from, periods[periods.length-1].to) as Iterable<{line:string;speed:number;timestamp:number}>;
+    const localHours=new Map<number,number>();
     for (const row of rows) {
       const current = accum[locate(accum.length,i=>row.timestamp<accum[i].period.to)];
       if(!current || row.timestamp<current.period.from) continue;
       const dayIndex=locate(current.days.length,i=>row.timestamp<current.days[i])-1;
       current.seen.add(dayIndex);
-      add(current.total,row.speed);
-      if(!current.byLine.has(row.line)) current.byLine.set(row.line,{line:row.line,...emptyCount()});
-      add(current.byLine.get(row.line)!,row.speed);
+      addDistribution(current.total,row.speed);
+      if(!current.byLine.has(row.line)) current.byLine.set(row.line,emptyDistribution());
+      addDistribution(current.byLine.get(row.line)!,row.speed);
+
+      // Use the passing's first observed time, consistently with calendar assignment.
+      const hourStart=Math.floor(row.timestamp/3600)*3600;
+      if(!localHours.has(hourStart)) localHours.set(hourStart,Number(hourFormat.format(hourStart*1000)));
+      const localHour=localHours.get(hourStart)!;
+      if(!current.byHour.has(localHour)) current.byHour.set(localHour,emptyDistribution());
+      addDistribution(current.byHour.get(localHour)!,row.speed);
+      if(!current.hourly.has(hourStart)) current.hourly.set(hourStart,emptyCount());
+      add(current.hourly.get(hourStart)!,row.speed);
     }
-    return accum.map(a=>({period:a.period,total:a.total,
-      lines:[...a.byLine.values()].sort((x,y)=>x.line.localeCompare(y.line,"fi",{numeric:true})),
+    return accum.map(a=>({period:a.period,total:finishDistribution(a.total),
+      lines:[...a.byLine.entries()].map(([line,d])=>({line,...finishDistribution(d)})).sort((x,y)=>x.line.localeCompare(y.line,"fi",{numeric:true})),
+      timeOfDay:[...a.byHour.entries()].map(([hour,d])=>({hour,...finishDistribution(d)})).sort((x,y)=>x.hour-y.hour),
+      hourly:[...a.hourly.entries()].map(([start,c])=>({start,...c})).sort((x,y)=>x.start-y.start),
       daysObserved:a.seen.size,daysInPeriod:a.days.length}));
   } finally {db.close();}
 }
@@ -126,7 +163,7 @@ export function postText(r: Report, baseUrl: string) {
   return `${r.period.kind === "week" ? "Viikko" : "Kuukausi"} ${label(r.period)}: ${formatNumber(t.n)} ohitusta. Yli 30 km/h: ${formatPercent(t.over30,t.n)}; yli 33 km/h: ${formatPercent(t.over33,t.n)}. ${coverage(r)}\n${baseUrl.replace(/\/$/,"")}${reportLink(r.period)}`;
 }
 
-export type Snapshot = Report & { schemaVersion: 1; generatedAt: string };
+export type Snapshot = Report & { schemaVersion: 2; generatedAt: string };
 const defaultCacheDir = () => join(process.cwd(),"stats-cache");
 const snapshotPath = (cacheDir:string,kind:PeriodKind,start:string) => join(cacheDir,kind,start+".json");
 const dataPath = (p:Period) => "/data/"+p.kind+"/"+p.start+".json";
@@ -141,8 +178,8 @@ const snapshotSchema = `CREATE TABLE IF NOT EXISTS stats_snapshots (
 function parseSnapshot(json:string,kind:PeriodKind,start:string): Snapshot {
   const snapshot=JSON.parse(json) as Snapshot;
   const period=periodFor(kind,start);
-  if (snapshot.schemaVersion!==1 || snapshot.period.kind!==kind || snapshot.period.start!==start ||
-      snapshot.period.end!==period.end || !Array.isArray(snapshot.lines) || !snapshot.total ||
+  if (snapshot.schemaVersion!==2 || snapshot.period.kind!==kind || snapshot.period.start!==start ||
+      snapshot.period.end!==period.end || !Array.isArray(snapshot.lines) || !Array.isArray(snapshot.timeOfDay) || !Array.isArray(snapshot.hourly) || !snapshot.total ||
       typeof snapshot.generatedAt!=="string") throw new Error("Invalid statistics snapshot");
   return snapshot;
 }
@@ -224,7 +261,7 @@ export function backfillSnapshots(dbPath:string,cacheDir=defaultCacheDir(),now=D
       const insert=db.prepare("INSERT OR IGNORE INTO stats_snapshots(kind,start_date,json) VALUES(?,?,?)");
       db.transaction(()=>{
         for(const report of reports) {
-          const snapshot:Snapshot={schemaVersion:1,generatedAt:new Date(now).toISOString(),...report};
+          const snapshot:Snapshot={schemaVersion:2,generatedAt:new Date(now).toISOString(),...report};
           generated+=insert.run(kind,report.period.start,JSON.stringify(snapshot)).changes;
         }
       })();
@@ -281,7 +318,10 @@ export function startStatsServer(dbPath:string,port:number,host="127.0.0.1",cach
       if(url.pathname==="/data/index.json") {
         res.setHeader("Content-Type","application/json; charset=utf-8");
         // Archive metadata only; the full, frozen report is fetched separately.
-        const index=listSnapshots(dbPath,cacheDir).map(({period,total,daysObserved,daysInPeriod})=>({period,total,daysObserved,daysInPeriod,url:dataPath(period)}));
+        const index=listSnapshots(dbPath,cacheDir).map(({period,total,daysObserved,daysInPeriod})=>{
+          const {peakSpeeds,...counts}=total;
+          return {period,total:counts,daysObserved,daysInPeriod,url:dataPath(period)};
+        });
         res.setHeader("Cache-Control","public, max-age=300");
         res.end(JSON.stringify(index));return;
       }

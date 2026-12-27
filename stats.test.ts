@@ -40,13 +40,36 @@ test("one retained passing per row; strict threshold and exclusive end; coverage
   const {file,period,cleanup}=fixture();
   try {
     const report=readReport(file,period);
-    assert.deepEqual(report.total,{n:5,over30:4,over33:2,max:45});
+    assert.deepEqual(report.total,{n:5,over30:4,over33:2,max:45,peakSpeeds:[[30,1],[30.1,1],[33,1],[33.1,1],[45,1]]});
     assert.equal(report.daysObserved,3);
     assert.equal(report.daysInPeriod,30);
-    assert.deepEqual(report.lines.find(l=>l.line==="52"),{line:"52",n:2,over30:1,over33:0,max:30.1});
+    assert.deepEqual(report.lines.find(l=>l.line==="52"),{line:"52",n:2,over30:1,over33:0,max:30.1,peakSpeeds:[[30,1],[30.1,1]]});
     assert.match(postText(report,"https://puksunbussit.example"),/https:\/\/puksunbussit.example\/\?period=month&start=2026-11-01/);
     const empty=readReport(file,periodFor("month","2026-09-01"));
     assert.equal(empty.total.max,null);
+  } finally {cleanup();}
+});
+
+test("peak-speed histograms and chronological counts preserve both DST overlap hours",()=>{
+  const {file,cleanup}=fixture();
+  const period=periodFor("week","2026-10-19");
+  try {
+    const db=new Database(file);
+    const insert=db.prepare("INSERT INTO buses VALUES(?,?,?)");
+    const a=Date.parse("2026-10-25T00:30:00Z")/1000,b=Date.parse("2026-10-25T01:30:00Z")/1000;
+    insert.run("52",31,a);insert.run("52",35,a+1);insert.run("61",35,b);
+    db.close();
+    const report=readReport(file,period);
+    assert.deepEqual(report.total.peakSpeeds,[[31,1],[35,2]]);
+    assert.deepEqual(report.timeOfDay,[{hour:3,n:3,over30:3,over33:2,max:35,peakSpeeds:[[31,1],[35,2]]}]);
+    assert.deepEqual(report.hourly,[
+      {start:Math.floor(a/3600)*3600,n:2,over30:2,over33:1,max:35},
+      {start:Math.floor(b/3600)*3600,n:1,over30:1,over33:1,max:35}
+    ]);
+    assert.equal(report.daysObserved,1);
+    assert.equal(report.daysInPeriod,7);
+    assert.equal(report.hourly.reduce((n,h)=>n+h.n,0),report.total.n);
+    assert.equal(report.timeOfDay.reduce((n,h)=>n+h.n,0),report.total.n);
   } finally {cleanup();}
 });
 
@@ -115,7 +138,7 @@ test("frozen snapshots never change after raw observations change; backfill is i
     assert.ok(backfillSnapshots(file,cache,now).generated>0);
     const original=loadSnapshot(file,"month",period.start,cache)!;
     assert.equal(original.total.n,5);
-    assert.equal(original.schemaVersion,1);
+    assert.equal(original.schemaVersion,2);
     assert.equal(original.generatedAt,new Date(now).toISOString());
     const db=new Database(file);
     db.prepare("INSERT INTO buses VALUES(?,?,?)").run("52",55,period.from+10);
@@ -175,7 +198,10 @@ test("HTTP serves frozen JSON plus static client, and never generates on a reque
     assert.equal(snapshot.total.n,5);
     assert.equal(snapshot.lines.find((l:any)=>l.line==="<escaped>").n,1);
     const index=await (await fetch(base+"/data/index.json")).json() as any[];
-    assert.equal(index.find(r=>r.url==="/data/month/2026-11-01.json")?.total.n,5);
+    const monthly=index.find(r=>r.url==="/data/month/2026-11-01.json");
+    assert.equal(monthly?.total.n,5);
+    assert.equal(monthly?.total.peakSpeeds,undefined);
+    assert.equal(snapshot.hourly.reduce((n:number,h:any)=>n+h.n,0),5);
     assert.equal((await fetch(base+"/data/month/2026-02-30.json")).status,400);
     assert.equal((await fetch(base+"/data/month/2099-01-01.json")).status,404);
     assert.equal((await fetch(jsonUrl,{method:"POST"})).status,405);

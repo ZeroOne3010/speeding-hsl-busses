@@ -21,3 +21,14 @@ nav [aria-current] { background: #075b82; color: white; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
 .muted { color: #506873; font-size: 14px; }
 footer { margin-top: 24px; }
+.lines { margin-top: 16px; }
+.speed-range { margin: 10px 0 6px; }
+.speed-track { position: relative; height: 22px; background: #e9eff2; border-radius: 4px; }
+.speed-track i { position: absolute; }
+.speed-limit { top: 0; height: 100%; border-left: 2px dashed #b33442; z-index: 2; }
+.speed-whisker { top: 10px; height: 2px; min-width: 1px; background: #075b82; }
+.speed-box { top: 3px; height: 16px; min-width: 2px; background: #97c5d9; border: 1px solid #075b82; }
+.speed-median { top: 2px; height: 18px; border-left: 3px solid #142c39; z-index: 3; }
+.range-legend p { margin: 0; }
+.chronology { display: block; width: 100%; height: auto; }
+select { font: inherit; padding: 8px; border-radius: 6px; border: 1px solid #becdd3; margin: 12px 0; }
