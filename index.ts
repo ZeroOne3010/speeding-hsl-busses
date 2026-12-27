@@ -53,8 +53,12 @@ const statsPort = Number(process.env.STATS_HTTP_PORT);
 if (Number.isInteger(statsPort) && statsPort > 0 && statsPort <= 65535) {
   startStatsServer(sqliteDbPath, statsPort, "0.0.0.0");
 }
-if (process.env.STATS_POST_ENABLED === "true" && user && password && process.env.STATS_PUBLIC_URL) {
-  startStatsPublisher(sqliteDbPath, user, password, process.env.STATS_PUBLIC_URL);
+if (process.env.STATS_POST_ENABLED === "true") {
+  const {STATS_PUBLIC_URL, STATS_POST_FROM}=process.env;
+  if (user && password && STATS_PUBLIC_URL && STATS_POST_FROM) {
+    try { startStatsPublisher(sqliteDbPath,user,password,STATS_PUBLIC_URL,STATS_POST_FROM); }
+    catch (error) { console.error("Stats publisher disabled: invalid STATS_POST_FROM",error); }
+  } else console.error("Stats publisher disabled: missing credentials, STATS_PUBLIC_URL or STATS_POST_FROM");
 }
 
 const sinks: OutputSink[] = [];

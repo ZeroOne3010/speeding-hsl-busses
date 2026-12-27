@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import Database from "better-sqlite3";
 import { BskyAgent } from "@atproto/api";
-import { periodFor, latestClosed, readReport, readReports, periodsInYear, renderPage, reportKey, postText, publishReport, startStatsServer } from "./stats";
+import { periodFor, latestClosed, readReport, readReports, periodsInYear, publishablePeriods, renderPage, reportKey, postText, publishReport, startStatsServer } from "./stats";
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(),"puksun-test-"));
@@ -74,6 +74,14 @@ test("historical archive includes completed periods, the New Year overlap and no
     assert.equal(weekly.reduce((n,r)=>n+r.total.n,0),7); // Both edge rows counted only once
     for(const r of weekly) assert.deepEqual(r,readReport(file,r.period));
   } finally {cleanup();}
+});
+
+test("first eligible end date prevents posting historical periods on initial enablement",()=>{
+  const first="2026-12-28";
+  assert.deepEqual(publishablePeriods(first,Date.parse("2026-12-27T16:00:00Z")),[]);
+  assert.deepEqual(publishablePeriods(first,Date.parse("2026-12-27T22:15:00Z")).map(p=>[p.kind,p.end]),[["week","2026-12-28"]]);
+  assert.deepEqual(publishablePeriods(first,Date.parse("2026-12-31T22:15:00Z")).map(p=>[p.kind,p.end]),[["week","2026-12-28"],["month","2027-01-01"]]);
+  assert.throws(()=>publishablePeriods("2026-02-30"));
 });
 
 test("stable valid TID per period, including week/month ending at same midnight",()=>{

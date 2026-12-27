@@ -71,4 +71,4 @@ node -e 'require("./dist/stats").startStatsServer(process.argv[1], 3000)' /path/
 
 Open http://localhost:3000.
 
-On Fly.io, the bot serves the website on port 3000. To enable automatic Bluesky summaries, set `STATS_PUBLIC_URL` to the site's HTTPS URL and `STATS_POST_ENABLED=true`. Reports cover the latest completed week and month, at most once per period.
+On Fly.io, the bot serves the website on port 3000. To enable automatic Bluesky summaries, set `STATS_PUBLIC_URL` to the site's HTTPS URL, `STATS_POST_FROM` to the first eligible period end date (YYYY-MM-DD, exclusive period end in Helsinki time), and `STATS_POST_ENABLED=true`. Only newly completed weeks and months are posted, at most once per period.

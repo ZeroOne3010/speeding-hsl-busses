@@ -261,14 +261,22 @@ export async function publishReport(agent: BskyAgent, report: Report, baseUrl: s
   }});
 }
 
-export function startStatsPublisher(dbPath: string, username: string, password: string, baseUrl: string) {
+// End dates are the first local dates after completed periods.
+export function publishablePeriods(firstEndDate: string, now = Date.now()): Period[] {
+  parseDate(firstEndDate);
+  return (["week","month"] as PeriodKind[]).map(k=>latestClosed(k,now)).filter(p=>p.end>=firstEndDate);
+}
+
+export function startStatsPublisher(dbPath: string, username: string, password: string, baseUrl: string, firstEndDate: string) {
+  // Validate once before scheduling anything.
+  parseDate(firstEndDate);
   let running = false;
   const done = new Set<string>();
   const tick = async () => {
     if (running) return;
     running = true;
     try {
-      const reports = (["week","month"] as PeriodKind[]).map(k=>latestClosed(k))
+      const reports = publishablePeriods(firstEndDate)
         .filter(p=>!done.has(reportLink(p))).map(p=>readReport(dbPath,p)).filter(r=>r.total.n);
       if (!reports.length) return;
       const agent = new BskyAgent({service:"https://bsky.social"});
