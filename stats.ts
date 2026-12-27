@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { isPlausibleSpeed } from "./constants";
 
 export const PERIOD_KINDS = ["week", "month"] as const;
 export type PeriodKind = typeof PERIOD_KINDS[number];
@@ -26,6 +27,7 @@ export type StatsReport = {
   hourly: HourlyStats[];
   daysObserved: number;
   daysInPeriod: number;
+  excludedOutliers: number;
 };
 
 const HELSINKI_TIME_ZONE = "Europe/Helsinki";
@@ -135,6 +137,7 @@ type ReportAccumulator = {
   hourly: Map<number, PassingCounts>;
   observedDates: Set<string>;
   daysInPeriod: number;
+  excludedOutliers: number;
 };
 type BusPassing = { line: string; speed: number; timestamp: number };
 
@@ -183,7 +186,8 @@ const createReportAccumulator = (period: StatsPeriod): ReportAccumulator => ({
   timeOfDay: new Map(),
   hourly: new Map(),
   observedDates: new Set(),
-  daysInPeriod: 0
+  daysInPeriod: 0,
+  excludedOutliers: 0
 });
 
 const toReport = (report: ReportAccumulator): StatsReport => ({
@@ -199,7 +203,8 @@ const toReport = (report: ReportAccumulator): StatsReport => ({
     .map(([start, counts]) => ({ start, ...counts }))
     .sort((first, second) => first.start - second.start),
   daysObserved: report.observedDates.size,
-  daysInPeriod: report.daysInPeriod
+  daysInPeriod: report.daysInPeriod,
+  excludedOutliers: report.excludedOutliers
 });
 
 // The supplied periods are ordered and non-overlapping. Associate each local date
@@ -236,6 +241,12 @@ export const readReports = (dbPath: string, periods: StatsPeriod[]): StatsReport
       const localTime = getOrCreate(localHourByTimestamp, hourStart, () => localDateAndHour(hourStart * 1000));
       const report = reportByDate.get(localTime.date);
       if (!report) {
+        continue;
+      }
+
+      // Older records may contain an implausible peak. Do not treat it as speeding.
+      if (!isPlausibleSpeed(passing.speed)) {
+        report.excludedOutliers++;
         continue;
       }
 

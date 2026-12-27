@@ -12,11 +12,11 @@ import {
   readReports
 } from "./stats";
 
-export type StatsSnapshot = StatsReport & { schemaVersion: 2; generatedAt: string };
+export type StatsSnapshot = StatsReport & { schemaVersion: 3; generatedAt: string };
 type SnapshotRow = { kind: PeriodKind; start_date: string; json: string };
 
-export const DEFAULT_STATS_CACHE_DIR = path.join(process.cwd(), "stats-cache");
-const SNAPSHOT_SCHEMA = `CREATE TABLE IF NOT EXISTS stats_snapshots (
+export const DEFAULT_STATS_CACHE_DIR = path.join(process.cwd(), "stats-cache", "v3");
+const SNAPSHOT_SCHEMA = `CREATE TABLE IF NOT EXISTS stats_snapshots_v3 (
   kind TEXT NOT NULL CHECK(kind IN ('week','month')),
   start_date TEXT NOT NULL,
   json TEXT NOT NULL,
@@ -35,7 +35,7 @@ const parseSnapshot = (json: string, kind: PeriodKind, startDate: string): Stats
   const snapshot = JSON.parse(json) as StatsSnapshot;
   const period = createPeriod(kind, startDate);
   if (
-    snapshot.schemaVersion !== 2 ||
+    snapshot.schemaVersion !== 3 ||
     snapshot.period.kind !== kind ||
     snapshot.period.start !== startDate ||
     snapshot.period.end !== period.end ||
@@ -43,6 +43,8 @@ const parseSnapshot = (json: string, kind: PeriodKind, startDate: string): Stats
     !Array.isArray(snapshot.timeOfDay) ||
     !Array.isArray(snapshot.hourly) ||
     !snapshot.total ||
+    !Number.isInteger(snapshot.excludedOutliers) ||
+    snapshot.excludedOutliers < 0 ||
     typeof snapshot.generatedAt !== "string"
   ) {
     throw new Error("Invalid statistics snapshot");
@@ -73,11 +75,11 @@ export const loadSnapshot = (
 
   const db = new Database(dbPath, { readonly: true, fileMustExist: true, timeout: 1000 });
   try {
-    if (!tableExists(db, "stats_snapshots")) {
+    if (!tableExists(db, "stats_snapshots_v3")) {
       return null;
     }
     const row = db
-      .prepare("SELECT json FROM stats_snapshots WHERE kind = ? AND start_date = ?")
+      .prepare("SELECT json FROM stats_snapshots_v3 WHERE kind = ? AND start_date = ?")
       .get(kind, startDate) as Pick<SnapshotRow, "json"> | undefined;
     return row ? parseSnapshot(row.json, kind, startDate) : null;
   } finally {
@@ -115,9 +117,9 @@ export const listSnapshots = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_DIR
   if (existsSync(dbPath)) {
     const db = new Database(dbPath, { readonly: true, fileMustExist: true, timeout: 1000 });
     try {
-      if (tableExists(db, "stats_snapshots")) {
+      if (tableExists(db, "stats_snapshots_v3")) {
         const rows = db
-          .prepare("SELECT kind, start_date, json FROM stats_snapshots")
+          .prepare("SELECT kind, start_date, json FROM stats_snapshots_v3")
           .iterate() as Iterable<SnapshotRow>;
         for (const row of rows) {
           const snapshotId = getSnapshotId(row.kind, row.start_date);
@@ -161,7 +163,7 @@ export const backfillSnapshots = (
     const existingSnapshots = new Set(
       readCachedSnapshots(cacheDir).map((snapshot) => getSnapshotId(snapshot.period.kind, snapshot.period.start))
     );
-    const storedPeriods = db.prepare("SELECT kind, start_date FROM stats_snapshots").iterate() as Iterable<
+    const storedPeriods = db.prepare("SELECT kind, start_date FROM stats_snapshots_v3").iterate() as Iterable<
       Pick<SnapshotRow, "kind" | "start_date">
     >;
     for (const storedPeriod of storedPeriods) {
@@ -169,7 +171,9 @@ export const backfillSnapshots = (
     }
 
     const firstDate = getLocalDate(firstPassing.first * 1000);
-    const insertSnapshot = db.prepare("INSERT OR IGNORE INTO stats_snapshots(kind, start_date, json) VALUES (?, ?, ?)");
+    const insertSnapshot = db.prepare(
+      "INSERT OR IGNORE INTO stats_snapshots_v3(kind, start_date, json) VALUES (?, ?, ?)"
+    );
     let generated = 0;
     for (const kind of PERIOD_KINDS) {
       const missingPeriods = getCompletedPeriodsSince(kind, firstDate, now).filter(
@@ -181,7 +185,7 @@ export const backfillSnapshots = (
       const reports = readReports(dbPath, missingPeriods);
       db.transaction(() => {
         for (const report of reports) {
-          const snapshot: StatsSnapshot = { schemaVersion: 2, generatedAt: new Date(now).toISOString(), ...report };
+          const snapshot: StatsSnapshot = { schemaVersion: 3, generatedAt: new Date(now).toISOString(), ...report };
           generated += insertSnapshot.run(kind, report.period.start, JSON.stringify(snapshot)).changes;
         }
       })();

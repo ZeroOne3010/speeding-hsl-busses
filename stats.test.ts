@@ -92,6 +92,38 @@ test("one retained passing per row; strict threshold and exclusive end; coverage
   }
 });
 
+test("historical impossible peak is excluded without changing raw data; 100 is included", () => {
+  const { dbPath, period, cleanup } = createDatabaseFixture();
+  try {
+    const db = new Database(dbPath);
+    const insert = db.prepare("INSERT INTO buses VALUES(?,?,?)");
+    insert.run("52", 100, period.from + 10);
+    insert.run("52", 100.1, period.from + 20);
+    insert.run("52", 374.4, period.from + 30);
+    db.close();
+
+    const report = readReport(dbPath, period);
+    assert.equal(report.total.n, 6);
+    assert.equal(report.total.max, 100);
+    assert.equal(report.excludedOutliers, 2);
+    assert.equal(
+      report.total.peakSpeeds.some(([speed]) => speed > 100),
+      false
+    );
+    assert.match(createSummaryText(report, "https://example.com"), /^Marraskuu 2026:/);
+    assert.match(createSummaryText(report, "https://example.com"), /hylättyjä ohituksia: 2/);
+
+    const verification = new Database(dbPath, { readonly: true });
+    assert.equal(
+      (verification.prepare("SELECT COUNT(*) AS n FROM buses WHERE max_speed_kph > 100").get() as { n: number }).n,
+      2
+    );
+    verification.close();
+  } finally {
+    cleanup();
+  }
+});
+
 test("peak-speed histograms and chronological counts preserve both DST overlap hours", () => {
   const { dbPath, cleanup } = createDatabaseFixture();
   const period = createPeriod("week", "2026-10-19");
@@ -256,10 +288,20 @@ test("frozen snapshots never change after raw observations change; backfill is i
   const cache = join(tempDir, "cache"),
     now = Date.parse("2026-12-27T16:00:00Z");
   try {
+    const previousDb = new Database(dbPath);
+    previousDb.exec("CREATE TABLE stats_snapshots(kind TEXT, start_date TEXT, json TEXT)");
+    previousDb.prepare("INSERT INTO stats_snapshots VALUES(?,?,?)").run("month", period.start, '{"schemaVersion":2}');
+    previousDb.close();
     assert.ok(backfillSnapshots(dbPath, cache, now).generated > 0);
+    const preservedDb = new Database(dbPath, { readonly: true });
+    assert.equal(
+      (preservedDb.prepare("SELECT json FROM stats_snapshots").get() as { json: string }).json,
+      '{"schemaVersion":2}'
+    );
+    preservedDb.close();
     const original = loadSnapshot(dbPath, "month", period.start, cache)!;
     assert.equal(original.total.n, 5);
-    assert.equal(original.schemaVersion, 2);
+    assert.equal(original.schemaVersion, 3);
     assert.equal(original.generatedAt, new Date(now).toISOString());
     const db = new Database(dbPath);
     db.prepare("INSERT INTO buses VALUES(?,?,?)").run("52", 55, period.from + 10);
@@ -308,7 +350,7 @@ test("HTTP serves frozen JSON plus static client, and never generates on a reque
     const addr = server.address();
     assert.ok(addr && typeof addr === "object");
     const base = "http://127.0.0.1:" + addr.port;
-    const jsonUrl = base + "/data/month/2026-11-01.json";
+    const jsonUrl = base + "/data/v3/month/2026-11-01.json";
     assert.equal((await fetch(jsonUrl)).status, 404);
     assert.equal(listSnapshots(dbPath, cache).length, 0);
     const response = await fetch(base + "/?period=month&start=2026-11-01");
@@ -326,25 +368,25 @@ test("HTTP serves frozen JSON plus static client, and never generates on a reque
     const snapshot = (await snapshotResponse.json()) as StatsSnapshot;
     assert.equal(snapshot.total.n, 5);
     assert.equal(snapshot.lines.find((line) => line.line === "<escaped>")?.n, 1);
-    const index = (await (await fetch(base + "/data/index.json")).json()) as Array<{
+    const index = (await (await fetch(base + "/data/v3/index.json")).json()) as Array<{
       url: string;
       total: Omit<StatsSnapshot["total"], "peakSpeeds"> & { peakSpeeds?: never };
     }>;
-    const monthly = index.find((r) => r.url === "/data/month/2026-11-01.json");
+    const monthly = index.find((r) => r.url === "/data/v3/month/2026-11-01.json");
     assert.equal(monthly?.total.n, 5);
     assert.equal(monthly?.total.peakSpeeds, undefined);
     assert.equal(
       snapshot.hourly.reduce((total, hour) => total + hour.n, 0),
       5
     );
-    assert.equal((await fetch(base + "/data/month/2026-02-30.json")).status, 400);
-    assert.equal((await fetch(base + "/data/month/2099-01-01.json")).status, 404);
+    assert.equal((await fetch(base + "/data/v3/month/2026-02-30.json")).status, 400);
+    assert.equal((await fetch(base + "/data/v3/month/2099-01-01.json")).status, 404);
     assert.equal((await fetch(jsonUrl, { method: "POST" })).status, 405);
     assert.equal((await fetch(base + "/database")).status, 404);
     exportSnapshots(dbPath, cache, cache);
     rmSync(dbPath);
     assert.deepEqual(await (await fetch(jsonUrl)).json(), snapshot);
-    assert.equal((await fetch(base + "/data/index.json")).status, 200);
+    assert.equal((await fetch(base + "/data/v3/index.json")).status, 200);
     assert.equal(existsSync(dbPath), false);
   } finally {
     server.close();

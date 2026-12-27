@@ -15,29 +15,36 @@ import { StatsSnapshot, loadSnapshot } from "./stats-store";
 const MAX_CHART_LINES = 12;
 const numberFormat = new Intl.NumberFormat("fi-FI", { maximumFractionDigits: 1 });
 const dateFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC" });
+const monthFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC", month: "long", year: "numeric" });
 const percentage = (passingCount: number, total: number): number => (total ? (100 * passingCount) / total : 0);
 const formatPercentage = (passingCount: number, total: number): string =>
   total ? numberFormat.format(percentage(passingCount, total)) + " %" : "–";
 
-const formatPeriodLabel = (period: StatsPeriod): string =>
-  dateFormat.format(parseDate(period.start)) + "–" + dateFormat.format(parseDate(addDays(period.end, -1)));
+const formatPeriodLabel = (period: StatsPeriod): string => {
+  if (period.kind === "month") {
+    const month = monthFormat.format(parseDate(period.start));
+    return month.charAt(0).toUpperCase() + month.slice(1);
+  }
+  return dateFormat.format(parseDate(period.start)) + "–" + dateFormat.format(parseDate(addDays(period.end, -1)));
+};
 
 const getReportUrl = (period: StatsPeriod, baseUrl: string): string =>
   baseUrl.replace(/\/$/, "") + "/?period=" + period.kind + "&start=" + period.start;
 
 const formatCoverage = (report: StatsReport): string =>
-  `Mittauksia ${report.daysObserved}/${report.daysInPeriod} päivältä.`;
+  `Mittauksia ${report.daysObserved}/${report.daysInPeriod} päivältä.` +
+  (report.excludedOutliers ? ` Mittausvirheiden vuoksi hylättyjä ohituksia: ${report.excludedOutliers}.` : "");
 
 export const createSummaryText = (report: StatsReport, baseUrl: string): string => {
   const { period, total } = report;
-  const periodName = period.kind === "week" ? "Viikko" : "Kuukausi";
+  const title = (period.kind === "week" ? "Viikko " : "") + formatPeriodLabel(period);
   const speedLimitText = `Yli 30 km/h: ${formatPercentage(total.over30, total.n)}; yli 33 km/h: ${formatPercentage(
     total.over33,
     total.n
   )}.`;
-  return `${periodName} ${formatPeriodLabel(period)}: ${numberFormat.format(
-    total.n
-  )} ohitusta. ${speedLimitText} ${formatCoverage(report)}\n${getReportUrl(period, baseUrl)}`;
+  return `${title}: ${numberFormat.format(total.n)} ohitusta. ${speedLimitText} ${formatCoverage(
+    report
+  )}\n${getReportUrl(period, baseUrl)}`;
 };
 
 // Feed posts require timestamp identifiers (TIDs). Reserve the last two clock IDs
