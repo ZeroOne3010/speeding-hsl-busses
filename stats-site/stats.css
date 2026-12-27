@@ -14,6 +14,13 @@
   --chart-north: #075b82;
   --chart-south: #a54918;
   --chart-limit: #b33442;
+  --heatmap-0: #f3f7f9;
+  --heatmap-1: #dceaf1;
+  --heatmap-2: #b2d3e2;
+  --heatmap-3: #7ab5d0;
+  --heatmap-4: #468fb9;
+  --heatmap-5: #206494;
+  --heatmap-6: #083b66;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -31,6 +38,13 @@
     --chart-north: #7bd1ff;
     --chart-south: #ffb078;
     --chart-limit: #fc8490;
+    --heatmap-0: #202f38;
+    --heatmap-1: #2b4353;
+    --heatmap-2: #365e7a;
+    --heatmap-3: #497da3;
+    --heatmap-4: #65a6cd;
+    --heatmap-5: #97cfea;
+    --heatmap-6: #d4efff;
   }
 }
 * {
@@ -279,4 +293,93 @@ summary {
   min-width: 0;
   gap: 2px;
   font-weight: normal;
+}
+
+.heatmaps {
+  border-top: 1px solid var(--border);
+  margin-top: 18px;
+}
+.heatmap-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+}
+.heatmap-panel {
+  min-width: 0;
+}
+.speed-heatmap {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 8px;
+}
+.speed-heatmap text {
+  fill: var(--muted);
+  font-size: 15px;
+}
+.heatmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.heatmap-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.heatmap-legend i {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border);
+  font-style: normal;
+}
+/* Use the same colour in the SVG cells and the legend swatches. */
+.speed-heatmap rect,
+.heatmap-legend i {
+  fill: var(--heatmap-cell-color);
+  background: var(--heatmap-cell-color);
+}
+.heatmap-level-0 {
+  --heatmap-cell-color: var(--heatmap-0);
+}
+.heatmap-level-1 {
+  --heatmap-cell-color: var(--heatmap-1);
+}
+.heatmap-level-2 {
+  --heatmap-cell-color: var(--heatmap-2);
+}
+.heatmap-level-3 {
+  --heatmap-cell-color: var(--heatmap-3);
+}
+.heatmap-level-4 {
+  --heatmap-cell-color: var(--heatmap-4);
+}
+.heatmap-level-5 {
+  --heatmap-cell-color: var(--heatmap-5);
+}
+.heatmap-level-6 {
+  --heatmap-cell-color: var(--heatmap-6);
+}
+.heatmap-no-data {
+  --heatmap-cell-color: var(--track);
+}
+.heatmap-missing-mark,
+.heatmap-limit {
+  pointer-events: none;
+}
+.heatmap-cell,
+.speed-heatmap .heatmap-no-data {
+  cursor: pointer;
+}
+.heatmap-cell:hover {
+  stroke: var(--text);
+  stroke-width: 0.6px;
+}
+.heatmap-detail {
+  min-height: 2.8em;
+  margin: 0 0 6px;
 }
