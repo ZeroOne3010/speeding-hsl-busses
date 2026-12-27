@@ -5,6 +5,11 @@ import { Observation, StaticDirectionInfo } from "./types";
  */
 export const SPEED_LIMIT_KPH = 30;
 
+export const MAX_PLAUSIBLE_SPEED_KPH = 100;
+
+export const isPlausibleSpeed = (speedKph: number): boolean =>
+  Number.isFinite(speedKph) && speedKph >= 0 && speedKph <= MAX_PLAUSIBLE_SPEED_KPH;
+
 const percentageOverSpeedLimit = (speed: number, speedLimit: number): string => {
   return Math.round(100 * (speed / speedLimit - 1)) + "%";
 };

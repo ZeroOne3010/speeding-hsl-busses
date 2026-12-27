@@ -8,7 +8,8 @@ import {
   OPERATORS,
   SPEED_LIMIT_THRESHOLDS,
   FINNISH_NUMBER_FORMAT,
-  mpsToKph
+  mpsToKph,
+  isPlausibleSpeed
 } from "./constants";
 import { createPngChart } from "./graph";
 import { initializeBlueskySink } from "./sinks/bluesky";
@@ -282,9 +283,9 @@ mqttClient.on("message", (topic: string, message: string) => {
       gps: event.loc === "GPS",
       doorsOpen: Boolean(vehicles[vehicle].doorOpenTimestamp)
     };
-  if(event.acc > 1.5) {
-    // This must be a measurement error due to excessive acceleration, skip it.
-    console.log("Skipping observation for " + vehicle + " with excessive acceleration:", observation);
+  if (event.acc > 1.5 || !isPlausibleSpeed(kilometersPerHour)) {
+    // Ignore measurements with implausible acceleration or speed.
+    console.log("Skipping implausible observation for " + vehicle + ":", observation);
   } else {
     vehicles[vehicle].observations.push(observation);
   }

@@ -9,6 +9,7 @@ const selectedPeriodKind = query.get("period") === "month" ? "month" : "week";
 const reportContainer = document.getElementById("report");
 const periodNavigation = document.getElementById("modes");
 const dateFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC" });
+const monthFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC", month: "long", year: "numeric" });
 const numberFormat = new Intl.NumberFormat("fi-FI", { maximumFractionDigits: 1 });
 const localDateFormat = new Intl.DateTimeFormat("en-CA", {
   timeZone: HELSINKI_TIME_ZONE,
@@ -51,14 +52,28 @@ const lastDateOfPeriod = (endDate) => {
 };
 
 const formatDate = (dateString) => dateFormat.format(parseDate(dateString));
-const formatPeriodLabel = (period) => formatDate(period.start) + "–" + formatDate(lastDateOfPeriod(period.end));
+const formatPeriodLabel = (period) => {
+  if (period.kind === "month") {
+    const month = monthFormat.format(parseDate(period.start));
+    return month.charAt(0).toUpperCase() + month.slice(1);
+  }
+  return formatDate(period.start) + "–" + formatDate(lastDateOfPeriod(period.end));
+};
 const formatNumber = (value) => numberFormat.format(value);
 const percentage = (passingCount, total) => (total ? (100 * passingCount) / total : 0);
 const formatPercentage = (passingCount, total) => (total ? formatNumber(percentage(passingCount, total)) + " %" : "–");
 const reportPath = (kind, startDate) => "/?period=" + kind + (startDate ? "&start=" + startDate : "");
 const archivePath = (kind, year) => "/?period=" + kind + "&year=" + year;
-const snapshotPath = (kind, startDate) => "/data/" + kind + "/" + startDate + ".json";
-const formatCoverage = (report) => "Mittauksia " + report.daysObserved + "/" + report.daysInPeriod + " päivältä.";
+const snapshotPath = (kind, startDate) => "/data/v3/" + kind + "/" + startDate + ".json";
+const formatCoverage = (report) =>
+  "Mittauksia " +
+  report.daysObserved +
+  "/" +
+  report.daysInPeriod +
+  " päivältä." +
+  (report.excludedOutliers
+    ? " Mittausvirheiden vuoksi hylättyjä ohituksia: " + formatNumber(report.excludedOutliers) + "."
+    : "");
 
 const createElement = (tagName, text, className) => {
   const element = document.createElement(tagName);
@@ -531,7 +546,7 @@ const loadPage = async () => {
     renderReport(await fetchJson(snapshotPath(selectedPeriodKind, requestedStart)));
     return;
   }
-  const index = await fetchJson("/data/index.json");
+  const index = await fetchJson("/data/v3/index.json");
   if (year && /^\d{4}$/.test(year)) {
     renderArchive(index, Number(year));
     return;

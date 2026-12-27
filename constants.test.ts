@@ -1,8 +1,16 @@
 import { describe, it } from "node:test";
 import { strict as assert } from "node:assert";
-import { buildLabelsAndValues, dateToHhMmSs, scheduleOffsetColors, SPEED_LIMIT_THRESHOLDS } from "./constants";
+import { buildLabelsAndValues, dateToHhMmSs, scheduleOffsetColors, SPEED_LIMIT_THRESHOLDS, isPlausibleSpeed } from "./constants";
 
 describe("speed", () => {
+  it("should reject impossible speed samples", () => {
+    assert.equal(isPlausibleSpeed(0), true);
+    assert.equal(isPlausibleSpeed(100), true);
+    assert.equal(isPlausibleSpeed(100.1), false);
+    assert.equal(isPlausibleSpeed(374.4), false);
+    assert.equal(isPlausibleSpeed(-1), false);
+    assert.equal(isPlausibleSpeed(Number.NaN), false);
+  });
   it("should be described correctly", () => {
     assert.strictEqual(SPEED_LIMIT_THRESHOLDS[30][0].description(0), "Mittausdataa ei saatu. 🐛");
     assert.strictEqual(SPEED_LIMIT_THRESHOLDS[30][3].description(60), "Suurin ylinopeus 30 km/h (100%). 😡😡😡");
