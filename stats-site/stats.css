@@ -14,6 +14,13 @@
   --chart-north: #075b82;
   --chart-south: #a54918;
   --chart-limit: #b33442;
+  --heat-0: #f3f7f9;
+  --heat-1: #dceaf1;
+  --heat-2: #b2d3e2;
+  --heat-3: #7ab5d0;
+  --heat-4: #468fb9;
+  --heat-5: #206494;
+  --heat-6: #083b66;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -31,6 +38,13 @@
     --chart-north: #7bd1ff;
     --chart-south: #ffb078;
     --chart-limit: #fc8490;
+    --heat-0: #202f38;
+    --heat-1: #2b4353;
+    --heat-2: #365e7a;
+    --heat-3: #497da3;
+    --heat-4: #65a6cd;
+    --heat-5: #97cfea;
+    --heat-6: #d4efff;
   }
 }
 * {
@@ -279,4 +293,95 @@ summary {
   min-width: 0;
   gap: 2px;
   font-weight: normal;
+}
+
+.heatmaps {
+  border-top: 1px solid var(--border);
+  margin-top: 18px;
+}
+.heatmap-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+}
+.heatmap-panel {
+  min-width: 0;
+}
+.speed-heatmap {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 8px;
+}
+.speed-heatmap text {
+  fill: var(--muted);
+  font-size: 15px;
+}
+.heatmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.heatmap-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.heatmap-legend i {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border);
+  font-style: normal;
+}
+.heatmap-level-0 {
+  fill: var(--heat-0);
+  background: var(--heat-0);
+}
+.heatmap-level-1 {
+  fill: var(--heat-1);
+  background: var(--heat-1);
+}
+.heatmap-level-2 {
+  fill: var(--heat-2);
+  background: var(--heat-2);
+}
+.heatmap-level-3 {
+  fill: var(--heat-3);
+  background: var(--heat-3);
+}
+.heatmap-level-4 {
+  fill: var(--heat-4);
+  background: var(--heat-4);
+}
+.heatmap-level-5 {
+  fill: var(--heat-5);
+  background: var(--heat-5);
+}
+.heatmap-level-6 {
+  fill: var(--heat-6);
+  background: var(--heat-6);
+}
+.heatmap-no-data {
+  fill: var(--track);
+  background: var(--track);
+}
+.heatmap-missing-mark,
+.heatmap-limit {
+  pointer-events: none;
+}
+.heatmap-cell,
+.speed-heatmap .heatmap-no-data {
+  cursor: pointer;
+}
+.heatmap-cell:hover {
+  stroke: var(--text);
+  stroke-width: 0.6px;
+}
+.heatmap-detail {
+  min-height: 2.8em;
+  margin: 0 0 6px;
 }
