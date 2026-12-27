@@ -2,7 +2,7 @@ import { createServer, Server, ServerResponse } from "http";
 import { readFileSync } from "fs";
 import path from "path";
 import { PeriodKind, StatsPeriod, createPeriod } from "./stats";
-import { DEFAULT_STATS_CACHE_DIR, listSnapshots, loadSnapshot } from "./stats-store";
+import { DEFAULT_STATS_CACHE_DIR, listSnapshotIndex, loadSnapshot } from "./stats-store";
 
 const SITE_FILES: Record<string, { fileName: string; contentType: string }> = {
   "/": { fileName: "index.html", contentType: "text/html; charset=utf-8" },
@@ -10,7 +10,7 @@ const SITE_FILES: Record<string, { fileName: string; contentType: string }> = {
   "/stats.css": { fileName: "stats.css", contentType: "text/css; charset=utf-8" }
 };
 
-const getSnapshotDataPath = (period: StatsPeriod): string => "/data/v3/" + period.kind + "/" + period.start + ".json";
+const getSnapshotDataPath = (period: StatsPeriod): string => "/data/v4/" + period.kind + "/" + period.start + ".json";
 
 const sendJson = (response: ServerResponse, data: unknown, cacheControl: string): void => {
   response.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -43,36 +43,27 @@ export const startStatsServer = (
         response.end(readFileSync(path.join(siteDir, siteFile.fileName)));
         return;
       }
-      // Fresh URLs for corrected snapshots; v2 responses were marked immutable.
-      if (url.pathname === "/data/index.json" || /^\/data\/(week|month)\/\d{4}-\d{2}-\d{2}\.json$/.test(url.pathname)) {
+      // Fresh URLs for corrected snapshots; previous responses were marked immutable.
+      if (/^\/data\/(?:v3\/)?(?:index\.json|(?:week|month)\/\d{4}-\d{2}-\d{2}\.json)$/.test(url.pathname)) {
         response
           .writeHead(307, {
-            Location: url.pathname.replace("/data/", "/data/v3/"),
+            Location: url.pathname.replace(/^\/data\/(?:v3\/)?/, "/data/v4/"),
             "Cache-Control": "no-store"
           })
           .end();
         return;
       }
-      if (url.pathname === "/data/v3/index.json") {
+      if (url.pathname === "/data/v4/index.json") {
         // Keep the index small; histograms live in the individual reports.
-        const index = listSnapshots(dbPath, cacheDir).map(
-          ({ period, total, daysObserved, daysInPeriod, excludedOutliers }) => {
-            const { peakSpeeds, ...counts } = total;
-            return {
-              period,
-              total: counts,
-              daysObserved,
-              daysInPeriod,
-              excludedOutliers,
-              url: getSnapshotDataPath(period)
-            };
-          }
-        );
+        const index = listSnapshotIndex(dbPath, cacheDir).map((summary) => ({
+          ...summary,
+          url: getSnapshotDataPath(summary.period)
+        }));
         sendJson(response, index, "public, max-age=300");
         return;
       }
 
-      const snapshotMatch = url.pathname.match(/^\/data\/v3\/(week|month)\/(\d{4}-\d{2}-\d{2})\.json$/);
+      const snapshotMatch = url.pathname.match(/^\/data\/v4\/(week|month)\/(\d{4}-\d{2}-\d{2})\.json$/);
       if (!snapshotMatch) {
         response.writeHead(404).end("Ei löytynyt.");
         return;

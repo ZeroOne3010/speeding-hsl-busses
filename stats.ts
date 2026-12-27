@@ -17,6 +17,8 @@ type SpeedHistogram = [speedKph: number, passingCount: number][];
 type SpeedDistribution = PassingCounts & { peakSpeeds: SpeedHistogram };
 type LineStats = SpeedDistribution & { line: string };
 type TimeOfDayStats = SpeedDistribution & { hour: number };
+export type PassingDirection = "N" | "S" | "unknown";
+type LineHourStats = { line: string; direction: PassingDirection; hour: number; peakSpeeds: SpeedHistogram };
 type HourlyStats = PassingCounts & { start: number }; // Actual hour, in Unix seconds.
 
 export type StatsReport = {
@@ -24,6 +26,7 @@ export type StatsReport = {
   total: SpeedDistribution;
   lines: LineStats[];
   timeOfDay: TimeOfDayStats[];
+  lineHours: LineHourStats[];
   hourly: HourlyStats[];
   daysObserved: number;
   daysInPeriod: number;
@@ -134,12 +137,13 @@ type ReportAccumulator = {
   total: DistributionAccumulator;
   lines: Map<string, DistributionAccumulator>;
   timeOfDay: Map<number, DistributionAccumulator>;
+  lineHours: Map<string, { line: string; direction: PassingDirection; hour: number; histogram: Map<number, number> }>;
   hourly: Map<number, PassingCounts>;
   observedDates: Set<string>;
   daysInPeriod: number;
   excludedOutliers: number;
 };
-type BusPassing = { line: string; speed: number; timestamp: number };
+type BusPassing = { id: number; line: string; direction: string | null; speed: number; timestamp: number };
 
 const createCounts = (): PassingCounts => ({ n: 0, over30: 0, over33: 0, max: null });
 
@@ -184,6 +188,7 @@ const createReportAccumulator = (period: StatsPeriod): ReportAccumulator => ({
   total: createDistribution(),
   lines: new Map(),
   timeOfDay: new Map(),
+  lineHours: new Map(),
   hourly: new Map(),
   observedDates: new Set(),
   daysInPeriod: 0,
@@ -199,6 +204,17 @@ const toReport = (report: ReportAccumulator): StatsReport => ({
   timeOfDay: [...report.timeOfDay.entries()]
     .map(([hour, distribution]) => ({ hour, ...toDistribution(distribution) }))
     .sort((first, second) => first.hour - second.hour),
+  lineHours: [...report.lineHours.values()]
+    .map(({ histogram, ...group }) => ({
+      ...group,
+      peakSpeeds: [...histogram.entries()].sort(([a], [b]) => a - b)
+    }))
+    .sort(
+      (a, b) =>
+        a.line.localeCompare(b.line, "fi", { numeric: true }) ||
+        a.direction.localeCompare(b.direction) ||
+        a.hour - b.hour
+    ),
   hourly: [...report.hourly.entries()]
     .map(([start, counts]) => ({ start, ...counts }))
     .sort((first, second) => first.start - second.start),
@@ -209,7 +225,11 @@ const toReport = (report: ReportAccumulator): StatsReport => ({
 
 // The supplied periods are ordered and non-overlapping. Associate each local date
 // with its report so that all requested periods can be filled in one database scan.
-export const readReports = (dbPath: string, periods: StatsPeriod[]): StatsReport[] => {
+export const readReports = (
+  dbPath: string,
+  periods: StatsPeriod[],
+  inferredDirections: ReadonlyMap<number, PassingDirection> = new Map()
+): StatsReport[] => {
   if (!periods.length) {
     return [];
   }
@@ -227,7 +247,7 @@ export const readReports = (dbPath: string, periods: StatsPeriod[]): StatsReport
     const passings = db
       .prepare(
         `
-      SELECT line, max_speed_kph AS speed, first_observed_at AS timestamp
+      SELECT id, line, direction, max_speed_kph AS speed, first_observed_at AS timestamp
       FROM buses
       WHERE first_observed_at >= ? AND first_observed_at < ? AND max_speed_kph > 0
     `
@@ -254,6 +274,16 @@ export const readReports = (dbPath: string, periods: StatsPeriod[]): StatsReport
       countPassingInDistribution(report.total, passing.speed);
       countPassingInDistribution(getOrCreate(report.lines, passing.line, createDistribution), passing.speed);
       countPassingInDistribution(getOrCreate(report.timeOfDay, localTime.hour, createDistribution), passing.speed);
+      const direction =
+        passing.direction === "N" || passing.direction === "S"
+          ? passing.direction
+          : inferredDirections.get(passing.id) ?? "unknown";
+      const { histogram } = getOrCreate(
+        report.lineHours,
+        JSON.stringify([passing.line, direction, localTime.hour]),
+        () => ({ line: passing.line, direction, hour: localTime.hour, histogram: new Map<number, number>() })
+      );
+      histogram.set(passing.speed, (histogram.get(passing.speed) ?? 0) + 1);
       countPassing(getOrCreate(report.hourly, hourStart, createCounts), passing.speed);
     }
     return reports.map(toReport);

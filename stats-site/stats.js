@@ -3,6 +3,7 @@
 const HELSINKI_TIME_ZONE = "Europe/Helsinki";
 const SECONDS_PER_HOUR = 3600;
 const REPORT_GRACE_MS = 15 * 60 * 1000;
+const MIN_LINE_PASSINGS = 5;
 
 const query = new URLSearchParams(location.search);
 const selectedPeriodKind = query.get("period") === "month" ? "month" : "week";
@@ -64,7 +65,7 @@ const percentage = (passingCount, total) => (total ? (100 * passingCount) / tota
 const formatPercentage = (passingCount, total) => (total ? formatNumber(percentage(passingCount, total)) + " %" : "–");
 const reportPath = (kind, startDate) => "/?period=" + kind + (startDate ? "&start=" + startDate : "");
 const archivePath = (kind, year) => "/?period=" + kind + "&year=" + year;
-const snapshotPath = (kind, startDate) => "/data/v3/" + kind + "/" + startDate + ".json";
+const snapshotPath = (kind, startDate) => "/data/v4/" + kind + "/" + startDate + ".json";
 const formatCoverage = (report) =>
   "Mittauksia " +
   report.daysObserved +
@@ -246,33 +247,6 @@ const createRangeLegend = (scaleMaximum) => {
   return legend;
 };
 
-const renderTimeOfDay = (report, scaleMaximum) => {
-  const section = createElement("section", undefined, "lines");
-  section.append(
-    createElement("h2", "Kellonaika"),
-    createElement("p", "Ohitusten suurimmat nopeudet ohituksen alkamisajan mukaan (Suomen aika).", "muted"),
-    createRangeLegend(scaleMaximum),
-    createSpeedLegend()
-  );
-  const statsByHour = new Map(report.timeOfDay.map((hourStats) => [hourStats.hour, hourStats]));
-  for (let hour = 0; hour < 24; hour++) {
-    const hourStats = statsByHour.get(hour);
-    const item = createElement("div", undefined, "line hour-line");
-    item.append(
-      createSummaryRow(
-        createElement("strong", String(hour).padStart(2, "0") + ":00"),
-        formatNumber(hourStats?.n ?? 0) + " ohitusta"
-      ),
-      createSpeedRange(hourStats?.peakSpeeds ?? [], scaleMaximum)
-    );
-    if (hourStats) {
-      item.append(createComplianceBar(hourStats), createThresholdRow(hourStats));
-    }
-    section.append(item);
-  }
-  return section;
-};
-
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const createSvgElement = (tagName, attributes, text) => {
   const element = document.createElementNS(SVG_NAMESPACE, tagName);
@@ -283,6 +257,238 @@ const createSvgElement = (tagName, attributes, text) => {
     element.textContent = text;
   }
   return element;
+};
+
+const summarizeHistogram = (histogram) => {
+  const peaks = [...histogram].sort(([a], [b]) => a - b);
+  const n = peaks.reduce((total, [, count]) => total + count, 0);
+  return {
+    n,
+    median: n >= MIN_LINE_PASSINGS ? calculateQuantile(peaks, 0.5) : null,
+    p95: n >= MIN_LINE_PASSINGS ? calculateQuantile(peaks, 0.95) : null
+  };
+};
+
+// Combine the original histograms, not averages of per-line percentiles.
+const summarizeGroups = (groups) => {
+  const total = new Map();
+  const hours = Array.from({ length: 24 }, () => new Map());
+  for (const { hour, peakSpeeds } of groups) {
+    for (const [speed, count] of peakSpeeds) {
+      total.set(speed, (total.get(speed) ?? 0) + count);
+      hours[hour].set(speed, (hours[hour].get(speed) ?? 0) + count);
+    }
+  }
+  return { total: summarizeHistogram(total), hours: hours.map(summarizeHistogram) };
+};
+
+const createSpeedChart = (series) => {
+  const scaleMaximum = Math.max(
+    40,
+    Math.ceil(Math.max(0, ...series.flatMap(({ hours }) => hours.map(({ p95 }) => p95 ?? 0))) / 10) * 10
+  );
+  const width = 560,
+    height = 300;
+  const left = 44,
+    right = 18,
+    top = 18,
+    bottom = 40;
+  const baseline = height - bottom;
+  const x = (hour) => left + (hour * (width - left - right)) / 23;
+  const y = (speed) => baseline - (speed * (baseline - top)) / scaleMaximum;
+  const chart = createSvgElement("svg", {
+    viewBox: "0 0 " + width + " " + height,
+    role: "img",
+    "aria-label": "Ohitusten mediaani ja 95. prosenttipiste kellonajan mukaan",
+    class: "speed-chart"
+  });
+  for (let speed = 0; speed <= scaleMaximum; speed += 10) {
+    const yPosition = y(speed);
+    chart.append(
+      createSvgElement("line", {
+        x1: left,
+        y1: yPosition,
+        x2: width - right,
+        y2: yPosition,
+        class: speed === 30 ? "chart-limit" : "chart-grid"
+      }),
+      createSvgElement("text", { x: left - 6, y: yPosition + 5, "text-anchor": "end" }, speed)
+    );
+  }
+  for (const hour of [0, 4, 8, 12, 16, 20, 23]) {
+    chart.append(
+      createSvgElement("text", { x: x(hour), y: height - 13, "text-anchor": "middle" }, String(hour).padStart(2, "0"))
+    );
+  }
+  chart.append(createSvgElement("text", { x: 2, y: 13 }, "km/h"));
+
+  for (const { label, color, hours } of series) {
+    for (const metric of ["median", "p95"]) {
+      let path = "",
+        previousHour = -2;
+      for (let hour = 0; hour < hours.length; hour++) {
+        const value = hours[hour][metric];
+        if (value === null) continue;
+        path += (hour === previousHour + 1 ? " L " : " M ") + x(hour) + " " + y(value);
+        previousHour = hour;
+      }
+      const style = metric === "p95" ? "chart-p95" : "chart-median";
+      chart.append(createSvgElement("path", { d: path, class: style, stroke: color, fill: "none" }));
+      for (let hour = 0; hour < hours.length; hour++) {
+        const value = hours[hour][metric];
+        if (value === null) continue;
+        const point = createSvgElement("circle", { cx: x(hour), cy: y(value), r: 2.8, fill: color });
+        point.append(
+          createSvgElement(
+            "title",
+            {},
+            label +
+              " · " +
+              hour +
+              ":00 · " +
+              (metric === "median" ? "Mediaani" : "P95") +
+              " " +
+              formatNumber(value) +
+              " km/h (" +
+              hours[hour].n +
+              " ohitusta)"
+          )
+        );
+        chart.append(point);
+      }
+    }
+  }
+  return chart;
+};
+
+const createSpeedTable = (series) => {
+  const details = createElement("details");
+  details.append(createElement("summary", "Näytä tuntikohtaiset luvut"));
+  const table = createElement("table", undefined, "speed-table");
+  const heading = createElement("tr");
+  heading.append(createElement("th", "Klo"));
+  for (const { label } of series) {
+    const th = createElement("th", label + " · n / mediaani / P95");
+    heading.append(th);
+  }
+  const head = createElement("thead");
+  head.append(heading);
+  const body = createElement("tbody");
+  for (let hour = 0; hour < 24; hour++) {
+    const row = createElement("tr");
+    row.append(createElement("th", String(hour).padStart(2, "0") + ":00"));
+    for (const { hours } of series) {
+      const { n, median, p95 } = hours[hour];
+      row.append(
+        createElement(
+          "td",
+          formatNumber(n) + " / " + (median === null ? "– / –" : formatNumber(median) + " / " + formatNumber(p95))
+        )
+      );
+    }
+    body.append(row);
+  }
+  table.append(head, body);
+  details.append(table);
+  return details;
+};
+
+const createSelect = (id, label, options) => {
+  const container = createElement("label", label, "chart-filter");
+  const select = createElement("select");
+  select.id = id;
+  for (const [value, text] of options) {
+    const option = createElement("option", text);
+    option.value = value;
+    select.append(option);
+  }
+  container.append(select);
+  return { container, select };
+};
+
+const renderTimeOfDay = (report) => {
+  const section = createElement("section", undefined, "lines");
+  const lineFilter = createSelect("speed-line", "Linja", [
+    ["", "Kaikki linjat"],
+    ...report.lines.filter((line) => line.n >= MIN_LINE_PASSINGS).map((line) => [line.line, line.line])
+  ]);
+  const directionFilter = createSelect("speed-direction", "Suunta", [
+    ["all", "Kaikki suunnat"],
+    ["compare", "Vertaa pohjoista ja etelää"],
+    ["N", "Pohjoiseen"],
+    ["S", "Etelään"],
+    ["unknown", "Tuntematon"]
+  ]);
+  const controls = createElement("div", undefined, "chart-filters");
+  controls.append(lineFilter.container, directionFilter.container);
+  const content = createElement("div");
+  section.append(
+    createElement("h2", "Nopeus kellonajan mukaan"),
+    createElement("p", "Ohituksen suurin nopeus alkamisajan mukaan (Suomen aika).", "muted"),
+    controls,
+    content
+  );
+
+  const render = () => {
+    const groups = report.lineHours.filter(
+      (group) => !lineFilter.select.value || group.line === lineFilter.select.value
+    );
+    const direction = directionFilter.select.value;
+    const directions = direction === "compare" ? ["N", "S"] : [direction];
+    const labels = { all: "Kaikki suunnat", N: "Pohjoiseen", S: "Etelään", unknown: "Tuntematon" };
+    const colors = {
+      all: "var(--chart-north)",
+      N: "var(--chart-north)",
+      S: "var(--chart-south)",
+      unknown: "var(--muted)"
+    };
+    const series = directions.map((dir) => ({
+      label: labels[dir],
+      color: colors[dir],
+      ...summarizeGroups(groups.filter((group) => dir === "all" || group.direction === dir))
+    }));
+    const legend = createElement("div", undefined, "chart-legend");
+    for (const { label, color, total } of series) {
+      const item = createElement("div", undefined, "chart-series");
+      const title = createElement("strong", label);
+      title.style.color = color;
+      item.append(
+        title,
+        createElement("span", formatNumber(total.n) + " ohitusta"),
+        createElement(
+          "span",
+          total.median === null
+            ? "–"
+            : "Mediaani " + formatNumber(total.median) + " · P95 " + formatNumber(total.p95) + " km/h"
+        )
+      );
+      legend.append(item);
+    }
+    const unknownCount = summarizeGroups(groups.filter((group) => group.direction === "unknown")).total.n;
+    const note = createElement(
+      "p",
+      "Yhtenäinen viiva = mediaani, katkoviiva = P95 (95 % ohituksista enintään tämä nopeus). Punainen katkoviiva = 30 km/h. Alle 5 ohituksen tunnit jätetään piirtämättä.",
+      "muted"
+    );
+    content.replaceChildren(legend, createSpeedChart(series), note);
+    if (direction === "compare" && unknownCount) {
+      content.append(
+        createElement(
+          "p",
+          "Tuntematon suunta: " + formatNumber(unknownCount) + " ohitusta (ei mukana vertailussa).",
+          "muted"
+        )
+      );
+    }
+    if (!series.some(({ hours }) => hours.some((hour) => hour.median !== null))) {
+      content.append(createElement("p", "Ei riittävästi mittauksia valitulle suodatukselle.", "muted"));
+    }
+    content.append(createSpeedTable(series));
+  };
+  lineFilter.select.addEventListener("change", render);
+  directionFilter.select.addEventListener("change", render);
+  render();
+  return section;
 };
 
 const createHourlyOverview = (report) => {
@@ -304,13 +510,29 @@ const createHourlyOverview = (report) => {
     class: "chronology"
   });
   chart.append(
-    createSvgElement("line", { x1: padding, y1: padding, x2: width - padding, y2: padding, stroke: "#c6d5db" }),
-    createSvgElement("line", { x1: padding, y1: baseline, x2: width - padding, y2: baseline, stroke: "#c6d5db" }),
-    createSvgElement("text", { x: padding, y: padding - 5, fill: "#506873", "font-size": 18 }, maximumCount),
-    createSvgElement("text", { x: padding, y: height - 4, fill: "#506873", "font-size": 20 }, formatDate(period.start)),
+    createSvgElement("line", {
+      x1: padding,
+      y1: padding,
+      x2: width - padding,
+      y2: padding,
+      stroke: "var(--chart-grid)"
+    }),
+    createSvgElement("line", {
+      x1: padding,
+      y1: baseline,
+      x2: width - padding,
+      y2: baseline,
+      stroke: "var(--chart-grid)"
+    }),
+    createSvgElement("text", { x: padding, y: padding - 5, fill: "var(--muted)", "font-size": 18 }, maximumCount),
     createSvgElement(
       "text",
-      { x: width - padding, y: height - 4, fill: "#506873", "font-size": 20, "text-anchor": "end" },
+      { x: padding, y: height - 4, fill: "var(--muted)", "font-size": 20 },
+      formatDate(period.start)
+    ),
+    createSvgElement(
+      "text",
+      { x: width - padding, y: height - 4, fill: "var(--muted)", "font-size": 20, "text-anchor": "end" },
       formatDate(lastDateOfPeriod(period.end))
     )
   );
@@ -350,7 +572,8 @@ const createHourlyOverview = (report) => {
 };
 
 const createHourlyDaySelector = (report) => {
-  const container = createElement("div");
+  const container = createElement("details");
+  container.append(createElement("summary", "Näytä päiväkohtaiset tuntitiedot"));
   const select = createElement("select");
   select.id = "hourly-day";
   const label = createElement("label", "Tarkastele päivää: ");
@@ -421,8 +644,18 @@ const renderHourlyTraffic = (report) => {
 
 const renderLineStats = (report, scaleMaximum) => {
   const section = createElement("section", undefined, "lines");
-  section.append(createElement("h2", "Linjoittain"), createRangeLegend(scaleMaximum), createSpeedLegend());
-  for (const line of report.lines) {
+  section.append(
+    createElement("h2", "Linjoittain"),
+    createElement(
+      "p",
+      "Vain linjat, joilla on vähintään viisi ohitusta jaksolla. Kaikki ohitukset ovat mukana kokonaisluvuissa.",
+      "muted"
+    ),
+    createRangeLegend(scaleMaximum),
+    createSpeedLegend()
+  );
+  const visibleLines = report.lines.filter((line) => line.n >= MIN_LINE_PASSINGS);
+  for (const line of visibleLines) {
     const item = createElement("div", undefined, "line");
     item.append(
       createSummaryRow(createElement("strong", "Linja " + line.line), formatNumber(line.n) + " ohitusta"),
@@ -432,8 +665,8 @@ const renderLineStats = (report, scaleMaximum) => {
     );
     section.append(item);
   }
-  if (!report.lines.length) {
-    section.append(createElement("p", "Ei tallennettuja ohituksia tällä jaksolla."));
+  if (!visibleLines.length) {
+    section.append(createElement("p", "Ei vähintään viittä ohitusta millään linjalla."));
   }
   return section;
 };
@@ -477,8 +710,8 @@ const renderReport = (report) => {
         (report.daysObserved < report.daysInPeriod ? " Aineisto saattaa olla puutteellinen." : ""),
       "muted"
     ),
+    renderTimeOfDay(report),
     renderLineStats(report, scaleMaximum),
-    renderTimeOfDay(report, scaleMaximum),
     renderHourlyTraffic(report),
     createElement(
       "p",
@@ -546,7 +779,7 @@ const loadPage = async () => {
     renderReport(await fetchJson(snapshotPath(selectedPeriodKind, requestedStart)));
     return;
   }
-  const index = await fetchJson("/data/v3/index.json");
+  const index = await fetchJson("/data/v4/index.json");
   if (year && /^\d{4}$/.test(year)) {
     renderArchive(index, Number(year));
     return;
