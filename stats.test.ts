@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import Database from "better-sqlite3";
 import { BskyAgent } from "@atproto/api";
+import { inferMissingDirections, directionFromMovement } from "./stats-directions";
 import { createPeriod, getLatestCompletedPeriod, readReport, readReports, getCompletedPeriodsSince } from "./stats";
 import { StatsSnapshot, backfillSnapshots, loadSnapshot, listSnapshots, exportSnapshots } from "./stats-store";
 import { getPublishablePeriods, createSummaryRecordKey, createSummaryText, publishReport } from "./stats-bluesky";
@@ -16,8 +17,10 @@ const createDatabaseFixture = () => {
   const dbPath = join(tempDir, "data.db");
   const period = createPeriod("month", "2026-11-01");
   const db = new Database(dbPath);
-  db.exec("CREATE TABLE buses(line TEXT, max_speed_kph REAL, first_observed_at INTEGER)");
-  const insert = db.prepare("INSERT INTO buses VALUES(?,?,?)");
+  db.exec(
+    "CREATE TABLE buses(id INTEGER PRIMARY KEY, line TEXT, max_speed_kph REAL, first_observed_at INTEGER, direction TEXT); CREATE TABLE observations(id INTEGER PRIMARY KEY, bus_id INTEGER, timestamp INTEGER, latitude REAL, gps INTEGER)"
+  );
+  const insert = db.prepare("INSERT INTO buses(line,max_speed_kph,first_observed_at) VALUES(?,?,?)");
   for (const [line, speed, ts] of [
     ["52", 99, period.from - 1],
     ["52", 30, period.from],
@@ -96,7 +99,7 @@ test("historical impossible peak is excluded without changing raw data; 100 is i
   const { dbPath, period, cleanup } = createDatabaseFixture();
   try {
     const db = new Database(dbPath);
-    const insert = db.prepare("INSERT INTO buses VALUES(?,?,?)");
+    const insert = db.prepare("INSERT INTO buses(line,max_speed_kph,first_observed_at) VALUES(?,?,?)");
     insert.run("52", 100, period.from + 10);
     insert.run("52", 100.1, period.from + 20);
     insert.run("52", 374.4, period.from + 30);
@@ -129,7 +132,7 @@ test("peak-speed histograms and chronological counts preserve both DST overlap h
   const period = createPeriod("week", "2026-10-19");
   try {
     const db = new Database(dbPath);
-    const insert = db.prepare("INSERT INTO buses VALUES(?,?,?)");
+    const insert = db.prepare("INSERT INTO buses(line,max_speed_kph,first_observed_at) VALUES(?,?,?)");
     const firstLocalHour = Date.parse("2026-10-25T00:30:00Z") / 1000;
     const repeatedLocalHour = Date.parse("2026-10-25T01:30:00Z") / 1000;
     insert.run("52", 31, firstLocalHour);
@@ -234,7 +237,7 @@ test("publishing never duplicates a report on a fresh client and does not post e
   const { dbPath, period, tempDir, cleanup } = createDatabaseFixture();
   try {
     const cache = join(tempDir, "cache");
-    backfillSnapshots(dbPath, cache, Date.parse("2026-12-27T16:00:00Z"));
+    await backfillSnapshots(dbPath, cache, Date.parse("2026-12-27T16:00:00Z"));
     const report = loadSnapshot(dbPath, "month", period.start, cache)!,
       records = new Map<string, MockPostRecord>();
     let uploads = 0;
@@ -283,36 +286,42 @@ test("publishing never duplicates a report on a fresh client and does not post e
   }
 });
 
-test("frozen snapshots never change after raw observations change; backfill is idempotent and extends", () => {
+test("frozen snapshots never change after raw observations change; backfill is idempotent and extends", async () => {
   const { dbPath, period, tempDir, cleanup } = createDatabaseFixture();
   const cache = join(tempDir, "cache"),
     now = Date.parse("2026-12-27T16:00:00Z");
   try {
     const previousDb = new Database(dbPath);
-    previousDb.exec("CREATE TABLE stats_snapshots(kind TEXT, start_date TEXT, json TEXT)");
-    previousDb.prepare("INSERT INTO stats_snapshots VALUES(?,?,?)").run("month", period.start, '{"schemaVersion":2}');
+    previousDb.exec("CREATE TABLE stats_snapshots_v3(kind TEXT, start_date TEXT, json TEXT)");
+    previousDb
+      .prepare("INSERT INTO stats_snapshots_v3 VALUES(?,?,?)")
+      .run("month", period.start, '{"schemaVersion":3}');
     previousDb.close();
-    assert.ok(backfillSnapshots(dbPath, cache, now).generated > 0);
+    assert.ok((await backfillSnapshots(dbPath, cache, now)).generated > 0);
     const preservedDb = new Database(dbPath, { readonly: true });
     assert.equal(
-      (preservedDb.prepare("SELECT json FROM stats_snapshots").get() as { json: string }).json,
-      '{"schemaVersion":2}'
+      (preservedDb.prepare("SELECT json FROM stats_snapshots_v3").get() as { json: string }).json,
+      '{"schemaVersion":3}'
     );
     preservedDb.close();
     const original = loadSnapshot(dbPath, "month", period.start, cache)!;
     assert.equal(original.total.n, 5);
-    assert.equal(original.schemaVersion, 3);
+    assert.equal(original.schemaVersion, 4);
     assert.equal(original.generatedAt, new Date(now).toISOString());
     const db = new Database(dbPath);
-    db.prepare("INSERT INTO buses VALUES(?,?,?)").run("52", 55, period.from + 10);
-    db.prepare("INSERT INTO buses VALUES(?,?,?)").run("52", 40, createPeriod("month", "2026-12-01").from + 20);
+    db.prepare("INSERT INTO buses(line,max_speed_kph,first_observed_at) VALUES(?,?,?)").run("52", 55, period.from + 10);
+    db.prepare("INSERT INTO buses(line,max_speed_kph,first_observed_at) VALUES(?,?,?)").run(
+      "52",
+      40,
+      createPeriod("month", "2026-12-01").from + 20
+    );
     db.close();
     assert.equal(readReport(dbPath, period).total.n, 6);
-    assert.equal(backfillSnapshots(dbPath, cache, now).generated, 0);
+    assert.equal((await backfillSnapshots(dbPath, cache, now)).generated, 0);
     assert.deepEqual(loadSnapshot(dbPath, "month", period.start, cache), original);
     assert.equal(loadSnapshot(dbPath, "month", "2026-12-01", cache), null);
     const january = Date.parse("2027-01-01T10:00:00Z");
-    assert.ok(backfillSnapshots(dbPath, cache, january).generated > 0);
+    assert.ok((await backfillSnapshots(dbPath, cache, january)).generated > 0);
     assert.equal(loadSnapshot(dbPath, "month", "2026-12-01", cache)!.total.n, 2);
     assert.deepEqual(loadSnapshot(dbPath, "month", period.start, cache), original);
   } finally {
@@ -320,11 +329,11 @@ test("frozen snapshots never change after raw observations change; backfill is i
   }
 });
 
-test("exported JSON is preferred without opening SQLite, including after a raw DB change", () => {
+test("exported JSON is preferred without opening SQLite, including after a raw DB change", async () => {
   const { dbPath, period, tempDir, cleanup } = createDatabaseFixture(),
     cache = join(tempDir, "cache");
   try {
-    backfillSnapshots(dbPath, cache, Date.parse("2026-12-27T16:00:00Z"));
+    await backfillSnapshots(dbPath, cache, Date.parse("2026-12-27T16:00:00Z"));
     const snapshot = loadSnapshot(dbPath, "month", period.start, cache)!;
     const count = exportSnapshots(dbPath, cache, cache);
     assert.ok(count > 0);
@@ -334,7 +343,7 @@ test("exported JSON is preferred without opening SQLite, including after a raw D
     assert.deepEqual(loadSnapshot(broken, "month", period.start, cache), snapshot);
     assert.deepEqual(loadSnapshot(join(tempDir, "nonexistent"), "month", period.start, cache), snapshot);
     assert.equal(listSnapshots(join(tempDir, "nonexistent"), cache).length, count);
-    assert.equal(backfillSnapshots(dbPath, cache, Date.parse("2026-12-27T16:00:00Z")).generated, 0);
+    assert.equal((await backfillSnapshots(dbPath, cache, Date.parse("2026-12-27T16:00:00Z"))).generated, 0);
     assert.equal(exportSnapshots(dbPath, cache, cache), count);
   } finally {
     cleanup();
@@ -350,7 +359,7 @@ test("HTTP serves frozen JSON plus static client, and never generates on a reque
     const addr = server.address();
     assert.ok(addr && typeof addr === "object");
     const base = "http://127.0.0.1:" + addr.port;
-    const jsonUrl = base + "/data/v3/month/2026-11-01.json";
+    const jsonUrl = base + "/data/v4/month/2026-11-01.json";
     assert.equal((await fetch(jsonUrl)).status, 404);
     assert.equal(listSnapshots(dbPath, cache).length, 0);
     const response = await fetch(base + "/?period=month&start=2026-11-01");
@@ -361,35 +370,95 @@ test("HTTP serves frozen JSON plus static client, and never generates on a reque
     assert.equal(js.status, 200);
     assert.match(await js.text(), /renderArchive/);
     assert.equal((await fetch(base + "/stats.css")).status, 200);
-    backfillSnapshots(dbPath, cache, Date.parse("2026-12-27T16:00:00Z"));
+    await backfillSnapshots(dbPath, cache, Date.parse("2026-12-27T16:00:00Z"));
     const snapshotResponse = await fetch(jsonUrl);
     assert.equal(snapshotResponse.status, 200);
     assert.match(snapshotResponse.headers.get("cache-control") ?? "", /immutable/);
     const snapshot = (await snapshotResponse.json()) as StatsSnapshot;
     assert.equal(snapshot.total.n, 5);
     assert.equal(snapshot.lines.find((line) => line.line === "<escaped>")?.n, 1);
-    const index = (await (await fetch(base + "/data/v3/index.json")).json()) as Array<{
+    const index = (await (await fetch(base + "/data/v4/index.json")).json()) as Array<{
       url: string;
       total: Omit<StatsSnapshot["total"], "peakSpeeds"> & { peakSpeeds?: never };
     }>;
-    const monthly = index.find((r) => r.url === "/data/v3/month/2026-11-01.json");
+    const monthly = index.find((r) => r.url === "/data/v4/month/2026-11-01.json");
     assert.equal(monthly?.total.n, 5);
     assert.equal(monthly?.total.peakSpeeds, undefined);
     assert.equal(
       snapshot.hourly.reduce((total, hour) => total + hour.n, 0),
       5
     );
-    assert.equal((await fetch(base + "/data/v3/month/2026-02-30.json")).status, 400);
-    assert.equal((await fetch(base + "/data/v3/month/2099-01-01.json")).status, 404);
+    assert.equal((await fetch(base + "/data/v4/month/2026-02-30.json")).status, 400);
+    assert.equal((await fetch(base + "/data/v4/month/2099-01-01.json")).status, 404);
     assert.equal((await fetch(jsonUrl, { method: "POST" })).status, 405);
     assert.equal((await fetch(base + "/database")).status, 404);
     exportSnapshots(dbPath, cache, cache);
     rmSync(dbPath);
     assert.deepEqual(await (await fetch(jsonUrl)).json(), snapshot);
-    assert.equal((await fetch(base + "/data/v3/index.json")).status, 200);
+    assert.equal((await fetch(base + "/data/v4/index.json")).status, 200);
     assert.equal(existsSync(dbPath), false);
   } finally {
     server.close();
+    cleanup();
+  }
+});
+
+test("infer historical GPS direction without mutating measurements; preserve unknown and stored directions", async () => {
+  const { dbPath, period, cleanup } = createDatabaseFixture();
+  try {
+    const db = new Database(dbPath);
+    const insertBus = db.prepare("INSERT INTO buses(line,max_speed_kph,first_observed_at,direction) VALUES(?,?,?,?)");
+    const insertPosition = db.prepare("INSERT INTO observations(bus_id,timestamp,latitude,gps) VALUES(?,?,?,?)");
+    const now = period.from + 7200;
+    const north = Number(insertBus.run("52", 40, now, null).lastInsertRowid);
+    const south = Number(insertBus.run("52", 45, now, null).lastInsertRowid);
+    const unknown = Number(insertBus.run("61", 35, now, null).lastInsertRowid);
+    const stored = Number(insertBus.run("61", 36, now, "N").lastInsertRowid);
+    // Force observations for one passing to straddle the batch boundary.
+    insertPosition.run(north, now + 10, 60.245, 1);
+    const padding = db.transaction(() => {
+      for (let i = 0; i < 8192; i++) insertPosition.run(0, now, 60.245, 1);
+    });
+    padding();
+    insertPosition.run(north, now, 60.244, 1);
+    insertPosition.run(south, now, 60.246, 1);
+    insertPosition.run(south, now + 10, 60.245, 1);
+    insertPosition.run(unknown, now, 60.245, 1);
+    insertPosition.run(unknown, now + 10, 60.24505, 1);
+    insertPosition.run(unknown, now + 20, 60.247, 0);
+    insertPosition.run(stored, now, 60.246, 1);
+    insertPosition.run(stored, now + 10, 60.244, 1);
+    db.close();
+
+    assert.equal(directionFromMovement(60.245, 60.245), "unknown");
+    const inferred = await inferMissingDirections(dbPath, [period]);
+    assert.equal(inferred.get(north), "N");
+    assert.equal(inferred.get(south), "S");
+    assert.equal(inferred.get(unknown), "unknown");
+    assert.equal(inferred.has(stored), false);
+    await backfillSnapshots(dbPath, undefined, Date.parse("2026-12-27T16:00:00Z"));
+    const report = loadSnapshot(dbPath, "month", period.start)!;
+    const groups = report.lineHours.filter((group) => group.hour === 2);
+    assert.deepEqual(
+      groups.map((group) => [group.line, group.direction, group.peakSpeeds]),
+      [
+        ["52", "N", [[40, 1]]],
+        ["52", "S", [[45, 1]]],
+        ["61", "N", [[36, 1]]],
+        ["61", "unknown", [[35, 1]]]
+      ]
+    );
+    assert.equal(
+      report.lineHours.reduce((sum, group) => sum + group.peakSpeeds.reduce((n, [, count]) => n + count, 0), 0),
+      report.total.n
+    );
+    const verify = new Database(dbPath, { readonly: true });
+    assert.equal(
+      (verify.prepare("SELECT direction FROM buses WHERE id = ?").get(north) as { direction: string | null }).direction,
+      null
+    );
+    verify.close();
+  } finally {
     cleanup();
   }
 });

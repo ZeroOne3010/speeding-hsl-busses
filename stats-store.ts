@@ -11,12 +11,14 @@ import {
   getLocalDate,
   readReports
 } from "./stats";
+import { inferMissingDirections } from "./stats-directions";
+import { setImmediate } from "node:timers/promises";
 
-export type StatsSnapshot = StatsReport & { schemaVersion: 3; generatedAt: string };
+export type StatsSnapshot = StatsReport & { schemaVersion: 4; generatedAt: string };
 type SnapshotRow = { kind: PeriodKind; start_date: string; json: string };
 
-export const DEFAULT_STATS_CACHE_DIR = path.join(process.cwd(), "stats-cache", "v3");
-const SNAPSHOT_SCHEMA = `CREATE TABLE IF NOT EXISTS stats_snapshots_v3 (
+export const DEFAULT_STATS_CACHE_DIR = path.join(process.cwd(), "stats-cache", "v4");
+const SNAPSHOT_SCHEMA = `CREATE TABLE IF NOT EXISTS stats_snapshots_v4 (
   kind TEXT NOT NULL CHECK(kind IN ('week','month')),
   start_date TEXT NOT NULL,
   json TEXT NOT NULL,
@@ -35,12 +37,13 @@ const parseSnapshot = (json: string, kind: PeriodKind, startDate: string): Stats
   const snapshot = JSON.parse(json) as StatsSnapshot;
   const period = createPeriod(kind, startDate);
   if (
-    snapshot.schemaVersion !== 3 ||
+    snapshot.schemaVersion !== 4 ||
     snapshot.period.kind !== kind ||
     snapshot.period.start !== startDate ||
     snapshot.period.end !== period.end ||
     !Array.isArray(snapshot.lines) ||
     !Array.isArray(snapshot.timeOfDay) ||
+    !Array.isArray(snapshot.lineHours) ||
     !Array.isArray(snapshot.hourly) ||
     !snapshot.total ||
     !Number.isInteger(snapshot.excludedOutliers) ||
@@ -75,11 +78,11 @@ export const loadSnapshot = (
 
   const db = new Database(dbPath, { readonly: true, fileMustExist: true, timeout: 1000 });
   try {
-    if (!tableExists(db, "stats_snapshots_v3")) {
+    if (!tableExists(db, "stats_snapshots_v4")) {
       return null;
     }
     const row = db
-      .prepare("SELECT json FROM stats_snapshots_v3 WHERE kind = ? AND start_date = ?")
+      .prepare("SELECT json FROM stats_snapshots_v4 WHERE kind = ? AND start_date = ?")
       .get(kind, startDate) as Pick<SnapshotRow, "json"> | undefined;
     return row ? parseSnapshot(row.json, kind, startDate) : null;
   } finally {
@@ -87,8 +90,7 @@ export const loadSnapshot = (
   }
 };
 
-const readCachedSnapshots = (cacheDir: string): StatsSnapshot[] => {
-  const snapshots: StatsSnapshot[] = [];
+function* readCachedSnapshots(cacheDir: string): Generator<StatsSnapshot> {
   for (const kind of PERIOD_KINDS) {
     const directory = path.join(cacheDir, kind);
     if (!existsSync(directory)) {
@@ -100,31 +102,32 @@ const readCachedSnapshots = (cacheDir: string): StatsSnapshot[] => {
       }
       const snapshot = readCachedSnapshot(cacheDir, kind, fileName.slice(0, -5));
       if (snapshot) {
-        snapshots.push(snapshot);
+        yield snapshot;
       }
     }
   }
-  return snapshots;
-};
+}
 
-export const listSnapshots = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_DIR): StatsSnapshot[] => {
-  const snapshots = new Map(
-    readCachedSnapshots(cacheDir).map((snapshot) => [
-      getSnapshotId(snapshot.period.kind, snapshot.period.start),
-      snapshot
-    ])
-  );
+const listSnapshotValues = <T extends { period: StatsReport["period"] }>(
+  dbPath: string,
+  cacheDir: string,
+  project: (snapshot: StatsSnapshot) => T
+): T[] => {
+  const snapshots = new Map<string, T>();
+  for (const snapshot of readCachedSnapshots(cacheDir)) {
+    snapshots.set(getSnapshotId(snapshot.period.kind, snapshot.period.start), project(snapshot));
+  }
   if (existsSync(dbPath)) {
     const db = new Database(dbPath, { readonly: true, fileMustExist: true, timeout: 1000 });
     try {
-      if (tableExists(db, "stats_snapshots_v3")) {
+      if (tableExists(db, "stats_snapshots_v4")) {
         const rows = db
-          .prepare("SELECT kind, start_date, json FROM stats_snapshots_v3")
+          .prepare("SELECT kind, start_date, json FROM stats_snapshots_v4")
           .iterate() as Iterable<SnapshotRow>;
         for (const row of rows) {
           const snapshotId = getSnapshotId(row.kind, row.start_date);
           if (!snapshots.has(snapshotId)) {
-            snapshots.set(snapshotId, parseSnapshot(row.json, row.kind, row.start_date));
+            snapshots.set(snapshotId, project(parseSnapshot(row.json, row.kind, row.start_date)));
           }
         }
       }
@@ -138,12 +141,21 @@ export const listSnapshots = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_DIR
   );
 };
 
+export const listSnapshots = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_DIR): StatsSnapshot[] =>
+  listSnapshotValues(dbPath, cacheDir, (snapshot) => snapshot);
+
+export const listSnapshotIndex = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_DIR) =>
+  listSnapshotValues(dbPath, cacheDir, ({ period, total, daysObserved, daysInPeriod, excludedOutliers }) => {
+    const { peakSpeeds, ...counts } = total;
+    return { period, total: counts, daysObserved, daysInPeriod, excludedOutliers };
+  });
+
 /** Generate only missing completed periods. INSERT OR IGNORE never rewrites a snapshot. */
-export const backfillSnapshots = (
+export const backfillSnapshots = async (
   dbPath: string,
   cacheDir = DEFAULT_STATS_CACHE_DIR,
   now = Date.now()
-): { ready: boolean; generated: number } => {
+): Promise<{ ready: boolean; generated: number }> => {
   if (!existsSync(dbPath)) {
     return { ready: false, generated: 0 };
   }
@@ -160,10 +172,11 @@ export const backfillSnapshots = (
     }
 
     db.exec(SNAPSHOT_SCHEMA);
-    const existingSnapshots = new Set(
-      readCachedSnapshots(cacheDir).map((snapshot) => getSnapshotId(snapshot.period.kind, snapshot.period.start))
-    );
-    const storedPeriods = db.prepare("SELECT kind, start_date FROM stats_snapshots_v3").iterate() as Iterable<
+    const existingSnapshots = new Set<string>();
+    for (const snapshot of readCachedSnapshots(cacheDir)) {
+      existingSnapshots.add(getSnapshotId(snapshot.period.kind, snapshot.period.start));
+    }
+    const storedPeriods = db.prepare("SELECT kind, start_date FROM stats_snapshots_v4").iterate() as Iterable<
       Pick<SnapshotRow, "kind" | "start_date">
     >;
     for (const storedPeriod of storedPeriods) {
@@ -172,23 +185,20 @@ export const backfillSnapshots = (
 
     const firstDate = getLocalDate(firstPassing.first * 1000);
     const insertSnapshot = db.prepare(
-      "INSERT OR IGNORE INTO stats_snapshots_v3(kind, start_date, json) VALUES (?, ?, ?)"
+      "INSERT OR IGNORE INTO stats_snapshots_v4(kind, start_date, json) VALUES (?, ?, ?)"
     );
-    let generated = 0;
-    for (const kind of PERIOD_KINDS) {
-      const missingPeriods = getCompletedPeriodsSince(kind, firstDate, now).filter(
+    const missingPeriods = PERIOD_KINDS.flatMap((kind) =>
+      getCompletedPeriodsSince(kind, firstDate, now).filter(
         (period) => !existingSnapshots.has(getSnapshotId(kind, period.start))
-      );
-      if (!missingPeriods.length) {
-        continue;
-      }
-      const reports = readReports(dbPath, missingPeriods);
-      db.transaction(() => {
-        for (const report of reports) {
-          const snapshot: StatsSnapshot = { schemaVersion: 3, generatedAt: new Date(now).toISOString(), ...report };
-          generated += insertSnapshot.run(kind, report.period.start, JSON.stringify(snapshot)).changes;
-        }
-      })();
+      )
+    );
+    const inferredDirections = await inferMissingDirections(dbPath, missingPeriods);
+    let generated = 0;
+    for (const period of missingPeriods) {
+      const [report] = readReports(dbPath, [period], inferredDirections);
+      const snapshot: StatsSnapshot = { schemaVersion: 4, generatedAt: new Date(now).toISOString(), ...report };
+      generated += insertSnapshot.run(period.kind, period.start, JSON.stringify(snapshot)).changes;
+      await setImmediate();
     }
     return { ready: true, generated };
   } finally {
@@ -198,14 +208,17 @@ export const backfillSnapshots = (
 
 export const startSnapshotJob = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_DIR): NodeJS.Timeout => {
   let lastCompletedPeriods = "";
-  const generateMissingSnapshots = (): void => {
+  let running = false;
+  const generateMissingSnapshots = async (): Promise<void> => {
+    if (running) return;
+    running = true;
     try {
       const now = Date.now();
       const completedPeriods = PERIOD_KINDS.map((kind) => getLatestCompletedPeriod(kind, now).start).join(":");
       if (lastCompletedPeriods === completedPeriods) {
         return;
       }
-      const result = backfillSnapshots(dbPath, cacheDir, now);
+      const result = await backfillSnapshots(dbPath, cacheDir, now);
       if (result.ready) {
         lastCompletedPeriods = completedPeriods;
       }
@@ -214,6 +227,8 @@ export const startSnapshotJob = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_
       }
     } catch (error) {
       console.error("Statistics snapshot generation failed", error);
+    } finally {
+      running = false;
     }
   };
   generateMissingSnapshots();
