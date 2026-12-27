@@ -366,6 +366,12 @@ test("HTTP serves frozen JSON plus static client, and never generates on a reque
     assert.equal(response.status, 200);
     const page = await response.text();
     assert.match(page, /stats.js/);
+    assert.match(page, /theme.js/);
+    assert.match(page, /theme-options/);
+    const themeScript = await fetch(base + "/theme.js");
+    assert.equal(themeScript.status, 200);
+    assert.match(themeScript.headers.get("content-type") ?? "", /javascript/);
+    assert.match(await themeScript.text(), /localStorage/);
     const js = await fetch(base + "/stats.js");
     assert.equal(js.status, 200);
     assert.match(await js.text(), /renderArchive/);

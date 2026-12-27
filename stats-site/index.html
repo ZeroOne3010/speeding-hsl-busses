@@ -4,7 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Puksun bussit · Tilastot</title>
-    <link rel="stylesheet" href="/stats.css?v=5" />
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/stats.css?v=6" />
     <script defer src="/stats.js?v=5"></script>
   </head>
   <body>
@@ -13,6 +14,12 @@
         <p class="muted">ESKOLANTIE · 30 KM/H</p>
         <h1>Puksun bussit</h1>
         <p>Bussien mitatut nopeudet Pukinmäessä</p>
+        <fieldset id="theme-options" class="theme-switch">
+          <legend>Teema</legend>
+          <label><input type="radio" name="theme" value="system" checked /> Järjestelmä</label>
+          <label><input type="radio" name="theme" value="light" /> Vaalea</label>
+          <label><input type="radio" name="theme" value="dark" /> Tumma</label>
+        </fieldset>
       </header>
       <nav id="modes" aria-label="Tilastojakso"></nav>
       <div id="report" aria-live="polite">Ladataan tilastoja…</div>

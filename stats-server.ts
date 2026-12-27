@@ -6,6 +6,7 @@ import { DEFAULT_STATS_CACHE_DIR, listSnapshotIndex, loadSnapshot } from "./stat
 
 const SITE_FILES: Record<string, { fileName: string; contentType: string }> = {
   "/": { fileName: "index.html", contentType: "text/html; charset=utf-8" },
+  "/theme.js": { fileName: "theme.js", contentType: "text/javascript; charset=utf-8" },
   "/stats.js": { fileName: "stats.js", contentType: "text/javascript; charset=utf-8" },
   "/stats.css": { fileName: "stats.css", contentType: "text/css; charset=utf-8" }
 };
