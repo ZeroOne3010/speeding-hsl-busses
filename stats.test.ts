@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import Database from "better-sqlite3";
 import { BskyAgent } from "@atproto/api";
-import { periodFor, latestClosed, readReport, renderPage, reportKey, postText, publishReport, startStatsServer } from "./stats";
+import { periodFor, latestClosed, readReport, readReports, periodsInYear, renderPage, reportKey, postText, publishReport, startStatsServer } from "./stats";
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(),"puksun-test-"));
@@ -57,6 +57,25 @@ test("one retained passing per row; strict threshold and exclusive end; coverage
   } finally {cleanup();}
 });
 
+test("historical archive includes completed periods, the New Year overlap and no current period",()=>{
+  const now=Date.parse("2026-12-27T16:00:00Z");
+  const weeks=periodsInYear("week",2026,now), months=periodsInYear("month",2026,now);
+  assert.equal(weeks[0].start,"2025-12-29");
+  assert.equal(weeks[weeks.length-1].start,"2026-12-14");
+  assert.equal(months.length,11);
+  assert.equal(months[0].start,"2026-01-01");
+  const {file,period,cleanup}=fixture();
+  try {
+    const reports=readReports(file,months);
+    assert.deepEqual(reports[10],readReport(file,period));
+    assert.equal(reports[9].total.n,1); // The row immediately before November
+    assert.equal(reports[0].total.n,0);
+    const weekly=readReports(file,weeks);
+    assert.equal(weekly.reduce((n,r)=>n+r.total.n,0),7); // Both edge rows counted only once
+    for(const r of weekly) assert.deepEqual(r,readReport(file,r.period));
+  } finally {cleanup();}
+});
+
 test("stable valid TID per period, including week/month ending at same midnight",()=>{
   const w=periodFor("week","2026-05-25"), m=periodFor("month","2026-05-01");
   assert.equal(w.to,m.to);
@@ -98,6 +117,16 @@ test("actual HTTP site shows chosen month, navigates, refuses future and invalid
     const page=await response.text();
     assert.match(page,/Linja 52/); assert.match(page,/80 %/);
     assert.match(page,/period=month&amp;start=2026-10-01/);
+    assert.match(page,/period=month&amp;year=2026/);
+    const archive=await fetch(base+"/?period=month&year=2026");
+    assert.equal(archive.status,200);
+    const archivePage=await archive.text();
+    assert.match(archivePage,/Arkisto · 2026/);
+    assert.match(archivePage,/period=month&amp;start=2026-11-01/);
+    assert.match(archivePage,/period=month&amp;start=2026-01-01/);
+    assert.match(archivePage,/80 %/);
+    assert.equal((await fetch(base+"/?period=month&year=2099")).status,400);
+    assert.equal((await fetch(base+"/?period=month&year=2026&start=2026-11-01")).status,400);
     assert.equal((await fetch(base+"/?period=month&start=2099-01-01")).status,400);
     assert.equal((await fetch(base+"/?period=month&start=2026-02-30")).status,400);
     assert.equal((await fetch(base+"/?period=month&start=2026-11-01",{method:"POST"})).status,405);

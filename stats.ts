@@ -28,9 +28,10 @@ const shiftMonth = (s: string, n: number) => {
   const d = parseDate(s); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n); return iso(d);
 };
 // Helsinki's midnight lies on the preceding UTC date, including during DST.
+const offsetFormat = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Helsinki", timeZoneName: "longOffset" });
 const midnight = (s: string) => {
   const utc = parseDate(s).getTime();
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Helsinki", timeZoneName: "longOffset" }).formatToParts(utc);
+  const parts = offsetFormat.formatToParts(utc);
   const match = parts.find(p => p.type === "timeZoneName")?.value.match(/^GMT([+-])(\d{2}):(\d{2})$/);
   if (!match) throw new Error("Missing timezone offset");
   return utc / 1000 - (match[1] === "+" ? 1 : -1) * (Number(match[2]) * 60 + Number(match[3])) * 60;
@@ -54,29 +55,64 @@ const percent = (n: number, total: number) => total ? (100 * n / total) : 0;
 const formatPercent = (n: number, total: number) => total ? percent(n, total).toLocaleString("fi-FI", { maximumFractionDigits: 1 }) + " %" : "–";
 const formatNumber = (n: number) => n.toLocaleString("fi-FI", { maximumFractionDigits: 1 });
 
-export function readReport(dbPath: string, period: Period): Report {
+const emptyCount = (): Count => ({ n: 0, over30: 0, over33: 0, max: null });
+const add = (count: Count, speed: number) => {
+  count.n++;
+  if (speed > 30) count.over30++;
+  if (speed > 33) count.over33++;
+  count.max = Math.max(count.max ?? 0, speed);
+};
+
+// Include any completed week overlapping the requested calendar year, even
+// the week that began in December of the previous year.
+export function periodsInYear(kind: PeriodKind, year: number, now = Date.now()): Period[] {
+  const jan1 = String(year) + "-01-01";
+  const nextJan1 = String(year + 1) + "-01-01";
+  const first = kind === "week" ? shiftDay(jan1, -((parseDate(jan1).getUTCDay()+6)%7)) : jan1;
+  const latest = latestClosed(kind,now);
+  const periods: Period[] = [];
+  for (let start=first; start < nextJan1 && start <= latest.start;) {
+    const p = periodFor(kind,start);
+    periods.push(p);
+    start = p.end;
+  }
+  return periods;
+}
+
+// Ordered, non-overlapping periods. Scan stored passings once for the requested
+// range; no generated tables, uploads, or schema changes.
+export function readReports(dbPath: string, periods: Period[]): Report[] {
+  if (!periods.length) return [];
+  const accum = periods.map(period => {
+    const days: number[] = [];
+    for (let day=period.start;day<period.end;day=shiftDay(day,1)) days.push(midnight(day));
+    return {period,total:emptyCount(),byLine:new Map<string,LineCount>(),days,seen:new Set<number>()};
+  });
+  const locate = (length: number, predicate:(index:number)=>boolean) => {
+    let lo=0, hi=length;
+    while(lo<hi) { const mid=Math.floor((lo+hi)/2); if(predicate(mid)) hi=mid; else lo=mid+1; }
+    return lo;
+  };
   const db = new Database(dbPath, { readonly: true, fileMustExist: true, timeout: 1000 });
   try {
-    // One row is one retained passing, not one unique bus. Exclude no-speed records.
-    const rows = db.prepare("SELECT line, max_speed_kph AS speed, first_observed_at AS timestamp FROM buses WHERE first_observed_at >= ? AND first_observed_at < ? AND max_speed_kph > 0").iterate(period.from, period.to) as Iterable<{line:string;speed:number;timestamp:number}>;
-    const total: Count = { n: 0, over30: 0, over33: 0, max: null };
-    const byLine = new Map<string, LineCount>();
-    const days = new Set<string>();
-    const add = (count: Count, speed: number) => {
-      count.n++;
-      if (speed > 30) count.over30++;
-      if (speed > 33) count.over33++;
-      count.max = Math.max(count.max ?? 0, speed);
-    };
+    const rows = db.prepare("SELECT line, max_speed_kph AS speed, first_observed_at AS timestamp FROM buses WHERE first_observed_at >= ? AND first_observed_at < ? AND max_speed_kph > 0").iterate(periods[0].from, periods[periods.length-1].to) as Iterable<{line:string;speed:number;timestamp:number}>;
     for (const row of rows) {
-      days.add(localDate(row.timestamp * 1000));
-      add(total, row.speed);
-      if (!byLine.has(row.line)) byLine.set(row.line, { line: row.line, n: 0, over30: 0, over33: 0, max: null });
-      add(byLine.get(row.line)!, row.speed);
+      const current = accum[locate(accum.length,i=>row.timestamp<accum[i].period.to)];
+      if(!current || row.timestamp<current.period.from) continue;
+      const dayIndex=locate(current.days.length,i=>row.timestamp<current.days[i])-1;
+      current.seen.add(dayIndex);
+      add(current.total,row.speed);
+      if(!current.byLine.has(row.line)) current.byLine.set(row.line,{line:row.line,...emptyCount()});
+      add(current.byLine.get(row.line)!,row.speed);
     }
-    const lines = [...byLine.values()].sort((a,b) => a.line.localeCompare(b.line, "fi", { numeric: true }));
-    return {period, total, lines, daysObserved: days.size, daysInPeriod: (parseDate(period.end).getTime() - parseDate(period.start).getTime()) / 86400000};
-  } finally { db.close(); }
+    return accum.map(a=>({period:a.period,total:a.total,
+      lines:[...a.byLine.values()].sort((x,y)=>x.line.localeCompare(y.line,"fi",{numeric:true})),
+      daysObserved:a.seen.size,daysInPeriod:a.days.length}));
+  } finally {db.close();}
+}
+
+export function readReport(dbPath: string, period: Period): Report {
+  return readReports(dbPath,[period])[0];
 }
 
 const dateLabel = (s: string) => parseDate(s).toLocaleDateString("fi-FI", { timeZone: "UTC" });
@@ -89,22 +125,34 @@ export function postText(r: Report, baseUrl: string) {
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
+const pageShell = (content:string) => {
+  return `<!doctype html><html lang="fi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Puksun bussit · Tilastot</title><style>
+  *{box-sizing:border-box}body{margin:0;background:#f2f6f7;color:#142c39;font:16px/1.5 system-ui,sans-serif}main{max-width:900px;margin:auto;padding:24px 16px 48px}header{border-bottom:1px solid #d5e0e5;margin-bottom:20px}h1{font-size:clamp(28px,6vw,48px);line-height:1.04;margin:12px 0}h2{font-size:20px;margin-top:24px}a{color:#075b82}nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}nav a,nav span{padding:9px 13px;border:1px solid #becdd3;border-radius:8px;background:white;text-decoration:none}nav [aria-current]{background:#075b82;color:white}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.card,.lines{background:white;border:1px solid #d5e0e5;border-radius:12px;padding:14px}.card strong{display:block;font-size:clamp(24px,5vw,36px);line-height:1.2}.line{padding:12px 0;border-top:1px solid #e1e9ed}.row{display:flex;justify-content:space-between;gap:8px}.bar{height:14px;border-radius:6px;overflow:hidden;background:#e5e9ef;display:flex;margin:6px 0}.bar i{background:#1c8763}.bar b{background:#e8bc5c}.bar em{background:#b33442}.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:14px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}.muted{color:#506873;font-size:14px}footer{margin-top:24px}</style></head>
+  <body><main><header><p class="muted">ESKOLANTIE · 30 KM/H</p><h1>Puksun bussit</h1><p>Bussien mitatut nopeudet Pukinmäessä</p></header>${content}  <footer class="muted">Yksi ohitus on yksi tallennettu mittaussarja, ei yksi eri bussi. Nopeus on ohituksen suurin kirjattu mittaus. Alle kymmenen mittauspisteen ohituksia ja eräitä poikkeavia havaintoja ei tallenneta. Luvut eivät kata kaikkea bussiliikennettä, eivätkä ne ole virallisia ylinopeusmittauksia. Lähde: HSL:n ajoneuvopaikannus. <a href="https://bsky.app/profile/puksunbussit.bluesky.bot">Puksun bussit Blueskyssä</a>.</footer></main></body></html>`;
+};
 export function renderPage(r: Report, latest: Period) {
   const p = r.period;
   const previous = periodFor(p.kind,p.kind === "week" ? shiftDay(p.start,-7) : shiftMonth(p.start,-1));
   const next = periodFor(p.kind,p.end);
   const total = r.total;
   const bar = (count: Count) => `<div class="bar" aria-hidden="true"><i style="width:${percent(count.n-count.over30,count.n)}%"></i><b style="width:${percent(count.over30-count.over33,count.n)}%"></b><em style="width:${percent(count.over33,count.n)}%"></em></div>`;
-  return `<!doctype html><html lang="fi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Puksun bussit · Tilastot</title><style>
-  *{box-sizing:border-box}body{margin:0;background:#f2f6f7;color:#142c39;font:16px/1.5 system-ui,sans-serif}main{max-width:900px;margin:auto;padding:24px 16px 48px}header{border-bottom:1px solid #d5e0e5;margin-bottom:20px}h1{font-size:clamp(28px,6vw,48px);line-height:1.04;margin:12px 0}h2{font-size:20px;margin-top:24px}a{color:#075b82}nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}nav a,nav span{padding:9px 13px;border:1px solid #becdd3;border-radius:8px;background:white;text-decoration:none}nav [aria-current]{background:#075b82;color:white}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.card,.lines{background:white;border:1px solid #d5e0e5;border-radius:12px;padding:14px}.card strong{display:block;font-size:clamp(24px,5vw,36px);line-height:1.2}.line{padding:12px 0;border-top:1px solid #e1e9ed}.row{display:flex;justify-content:space-between;gap:8px}.bar{height:14px;border-radius:6px;overflow:hidden;background:#e5e9ef;display:flex;margin:6px 0}.bar i{background:#1c8763}.bar b{background:#e8bc5c}.bar em{background:#b33442}.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:14px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}.muted{color:#506873;font-size:14px}footer{margin-top:24px}</style></head>
-  <body><main><header><p class="muted">ESKOLANTIE · 30 KM/H</p><h1>Puksun bussit</h1><p>Bussien mitatut nopeudet Pukinmäessä</p></header>
-  <nav aria-label="Tilastojakso"><a href="/?period=week" ${p.kind==="week"?'aria-current="page"':""}>Viikot</a><a href="/?period=month" ${p.kind==="month"?'aria-current="page"':""}>Kuukaudet</a></nav>
-  <h2>${label(p)}</h2><nav aria-label="Ajanjakso">${previous.start >= "2025-01-01" ? `<a href="${esc(reportLink(previous))}">← Edellinen</a>` : ""}${next.start<=latest.start? `<a href="${esc(reportLink(next))}">Seuraava →</a>`:"<span>Uusin jakso</span>"}</nav>
+  return pageShell(`  <nav aria-label="Tilastojakso"><a href="/?period=week" ${p.kind==="week"?'aria-current="page"':""}>Viikot</a><a href="/?period=month" ${p.kind==="month"?'aria-current="page"':""}>Kuukaudet</a><a href="/?period=${p.kind}&amp;year=${p.start.slice(0,4)}">Arkisto</a></nav>
+  <h2>${label(p)}</h2><nav aria-label="Ajanjakso">${previous.end > "2025-01-01" ? `<a href="${esc(reportLink(previous))}">← Edellinen</a>` : ""}${next.start<=latest.start? `<a href="${esc(reportLink(next))}">Seuraava →</a>`:"<span>Uusin jakso</span>"}</nav>
   <section class="cards"><div class="card">Ohituksia<strong>${formatNumber(total.n)}</strong></div><div class="card">Yli 30 km/h<strong>${formatPercent(total.over30,total.n)}</strong></div><div class="card">Yli 33 km/h<strong>${formatPercent(total.over33,total.n)}</strong></div><div class="card">Suurin mittaus<strong>${total.max===null?"–":formatNumber(total.max)}</strong>km/h</div></section>
   <p class="muted">${coverage(r)} ${r.daysObserved<r.daysInPeriod?"Aineisto saattaa olla puutteellinen.":""}</p>
   <section class="lines"><h2>Linjoittain</h2><div class="legend"><span><i style="background:#1c8763"></i>≤ 30</span><span><i style="background:#e8bc5c"></i>&gt;30–33</span><span><i style="background:#b33442"></i>&gt; 33 km/h</span></div>
   ${r.lines.length ? r.lines.map(l=>`<div class="line"><div class="row"><strong>Linja ${esc(l.line)}</strong><span>${formatNumber(l.n)} ohitusta</span></div>${bar(l)}<div class="row muted"><span>Yli 30: ${formatPercent(l.over30,l.n)}</span><span>Yli 33: ${formatPercent(l.over33,l.n)}</span></div></div>`).join("") : "<p>Ei tallennettuja ohituksia tällä jaksolla.</p>"}</section>
-  <footer class="muted">Yksi ohitus on yksi tallennettu mittaussarja, ei yksi eri bussi. Nopeus on ohituksen suurin kirjattu mittaus. Alle kymmenen mittauspisteen ohituksia ja eräitä poikkeavia havaintoja ei tallenneta. Luvut eivät kata kaikkea bussiliikennettä, eivätkä ne ole virallisia ylinopeusmittauksia. Lähde: HSL:n ajoneuvopaikannus. <a href="https://bsky.app/profile/puksunbussit.bluesky.bot">Puksun bussit Blueskyssä</a>.</footer></main></body></html>`;
+`);
+}
+
+export function renderArchive(reports: Report[], kind: PeriodKind, year: number, latestYear: number) {
+  const link = (k:PeriodKind,y:number) => "/?period="+k+"&amp;year="+y;
+  return pageShell(`<nav aria-label="Tilastojakso"><a href="${link("week",year)}" ${kind==="week"?'aria-current="page"':""}>Viikot</a><a href="${link("month",year)}" ${kind==="month"?'aria-current="page"':""}>Kuukaudet</a><a href="/?period=${kind}">Uusin jakso</a></nav>
+  <h2>Arkisto · ${year}</h2><nav aria-label="Vuosi">${year>2025?`<a href="${link(kind,year-1)}">← ${year-1}</a>`:""}${year<latestYear?`<a href="${link(kind,year+1)}">${year+1} →</a>`:""}</nav>
+  <section class="lines">${reports.length?reports.slice().reverse().map(r=>{
+    const t=r.total;
+    return `<div class="line"><div class="row"><strong><a href="${esc(reportLink(r.period))}">${label(r.period)}</a></strong><span>${formatNumber(t.n)} ohitusta</span></div><div class="row muted"><span>Yli 30: ${formatPercent(t.over30,t.n)}</span><span>Yli 33: ${formatPercent(t.over33,t.n)}</span></div><p class="muted">${coverage(r)}${!t.n?" Ei tallennettuja ohituksia.":""}</p></div>`;
+  }).join(""):"<p>Ei päättyneitä jaksoja.</p>"}</section>`);
 }
 
 export function startStatsServer(dbPath: string, port: number, host = "127.0.0.1") {
@@ -114,21 +162,28 @@ export function startStatsServer(dbPath: string, port: number, host = "127.0.0.1
     res.setHeader("X-Content-Type-Options","nosniff");
     res.setHeader("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
     if (req.method !== "GET") { res.writeHead(405, {Allow:"GET"}).end(); return; }
-    let period: Period, latest: Period;
+    let period: Period, latest: Period, year: number | null = null;
+    const latestYear=Number(localDate(Date.now()).slice(0,4));
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       if (url.pathname !== "/") { res.writeHead(404).end("Ei löytynyt."); return; }
       const kind = url.searchParams.get("period") ?? "week";
       if (kind !== "week" && kind !== "month") throw new Error();
       latest = latestClosed(kind);
+      const rawYear = url.searchParams.get("year");
+      if (rawYear!==null) {
+        if(!/^\d{4}$/.test(rawYear) || url.searchParams.has("start")) throw new Error();
+        year=Number(rawYear);
+        if(year<2025 || year>latestYear) throw new Error();
+      }
       period = periodFor(kind, url.searchParams.get("start") ?? latest.start);
-      if (period.start > latest.start || period.start < "2025-01-01") throw new Error();
+      if (period.start > latest.start || period.end <= "2025-01-01") throw new Error();
     } catch { res.writeHead(400).end("Virheellinen ajanjakso."); return; }
-    const key = reportLink(period) + latest.start;
+    const key = (year===null?reportLink(period):period.kind+":"+year) + latest.start;
     const cached = cache.get(key);
     if (cached && Date.now()-cached.at < 5*60*1000) { res.end(cached.html); return; }
     try {
-      const html = renderPage(readReport(dbPath,period),latest);
+      const html = year===null ? renderPage(readReport(dbPath,period),latest) : renderArchive(readReports(dbPath,periodsInYear(period.kind,year)),period.kind,year,latestYear);
       cache.set(key,{at:Date.now(),html});
       if (cache.size>64) cache.delete(cache.keys().next().value!);
       res.end(html);

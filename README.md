@@ -58,36 +58,17 @@ Relies on the following libraries:
 * AT Protocol API: [GitHub](https://github.com/bluesky-social/atproto) / [npm](https://www.npmjs.com/package/@atproto/api)
 * chartjs-node-canvas: [GitHub](https://github.com/SeanSobey/ChartjsNodeCanvas) / [npm](https://www.npmjs.com/package/chartjs-node-canvas)
 
-## Weekly and monthly statistics
+## Statistics
 
-The existing SQLite `buses` table is sufficient. No schema changes and no extra data collection.
-Reports include recorded passings with a positive maximum speed, grouped by the Helsinki calendar
-week (Monday–Sunday) or calendar month. The website shows counts, maximum, proportions above 30
-and 33 km/h, and the number of local days represented. This is coverage of retained measurements,
-not the number of all buses or an enforcement measurement.
+The website shows completed weeks (Monday–Sunday) and months in Helsinki time. Browse earlier periods in the archive.
 
-### Read-only local preview
-
-With a **copy** of the database and dependencies installed, run:
+For a local preview using a copy of the database:
 
 ```sh
 npm run build
 node -e 'require("./dist/stats").startStatsServer(process.argv[1], 3000)' /path/to/copy.db
 ```
 
-Open http://localhost:3000. No MQTT connection, credentials, or posting is required for this preview.
-The website queries the database read-only and exposes only the resulting aggregate counts and speeds.
+Open http://localhost:3000.
 
-### Production
-
-The Fly configuration enables the site on port 3000 of the existing machine, without stopping the
-always-running collector. Review the public website and period coverage before enabling posts.
-Set `STATS_PUBLIC_URL` to the verified HTTPS base URL for the site and set
-`STATS_POST_ENABLED=true` when you want the bot to begin publishing. The same stored
-Bluesky credentials are used; do not add them to source control.
-
-Each hourly check considers only the most recent **completed** week and month (15-minute grace
-period after midnight). First enablement may send both reports for those periods. Record keys
-are based on the period start, so normal retries and restarts do not create duplicate posts.
-Periods with no stored passings are not posted. No historical backfill occurs automatically.
-Disable by unsetting `STATS_POST_ENABLED`. The existing per-passing reporting is unchanged.
+On Fly.io, the bot serves the website on port 3000. To enable automatic Bluesky summaries, set `STATS_PUBLIC_URL` to the site's HTTPS URL and `STATS_POST_ENABLED=true`. Reports cover the latest completed week and month, at most once per period.
