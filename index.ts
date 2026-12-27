@@ -16,6 +16,7 @@ import { createConsoleDebugSink } from "./sinks/console-debug";
 import { createDiskSink } from "./sinks/disk";
 import { createSqliteSink } from "./sinks/sqlite";
 import { ObservationSink, OutputSink } from "./sinks/types";
+import { startStatsServer, startStatsPublisher } from "./stats";
 
 const vehicles: Record<string, VehicleData> = {};
 const boundingBox = {
@@ -48,6 +49,13 @@ const devImageOutputDir = process.env.DEV_IMAGE_OUTPUT_DIR;
 const sqliteDbPath = process.env.SQLITE_DB_PATH ?? "/data/hsl-bus-observations.db";
 const debugEnabled = process.env.DEBUG === 'true' || process.env.DEBUG === '1';
 const hasCredentials = Boolean(user && password);
+const statsPort = Number(process.env.STATS_HTTP_PORT);
+if (Number.isInteger(statsPort) && statsPort > 0 && statsPort <= 65535) {
+  startStatsServer(sqliteDbPath, statsPort, "0.0.0.0");
+}
+if (process.env.STATS_POST_ENABLED === "true" && user && password && process.env.STATS_PUBLIC_URL) {
+  startStatsPublisher(sqliteDbPath, user, password, process.env.STATS_PUBLIC_URL);
+}
 
 const sinks: OutputSink[] = [];
 const observationSinks: ObservationSink[] = [];
