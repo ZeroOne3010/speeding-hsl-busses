@@ -27,14 +27,14 @@ const buildObservations = (): Observation[] => {
     const offsetFromSchedule = Math.round(180 + (-540 * i) / (points - 1));
 
     observations.push({
-      latitude: 60.2459,
-      longitude: 24.992,
+      latitude: 60.24365 + (60.2475 - 60.24365) * i / (points - 1),
+      longitude: 24.99415 + (24.9916 - 24.99415) * i / (points - 1),
       timestamp: baseTimestamp + i,
       speed: Math.round(speed * 10) / 10,
-      direction: 90,
+      direction: 340,
       acceleration: 0.6,
       offsetFromSchedule,
-      gps: i > 50 && i < 60,
+      gps: true,
       doorsOpen: (i > 10 && i < 20) || (i > 84 && i < 89)
     });
   }

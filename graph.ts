@@ -2,11 +2,13 @@ import { Observation, VehicleData } from "./types";
 import { ChartJSNodeCanvas, ChartCallback } from "chartjs-node-canvas";
 import { Chart, ChartConfiguration, ScriptableLineSegmentContext, ScriptableScaleContext } from "chart.js";
 import { buildLabelsAndValues, scheduleOffsetColors, SPEED_LIMIT_KPH } from "./constants";
+import { createRouteMapPlugin, ROUTE_MAP_PANEL_WIDTH } from "./graph-map";
 
 const LINE_COLOR_NOT_SPEEDING: string = "#333333";
 const LINE_COLOR_SPEEDING: string = "#810000ff";
 
-const width = 1024;
+const chartWidth = 1024;
+const width = chartWidth + ROUTE_MAP_PANEL_WIDTH;
 const height = 576;
 
 const chartCallback: ChartCallback = (ChartJS) => {
@@ -45,6 +47,7 @@ export const createPngChart = async (vehicleData: VehicleData): Promise<Buffer> 
       ]
     },
     options: {
+      layout: { padding: { right: ROUTE_MAP_PANEL_WIDTH } },
       scales: {
         y: {
           grid: {
@@ -152,7 +155,8 @@ export const createPngChart = async (vehicleData: VehicleData): Promise<Buffer> 
           });
           ctx.restore();
         }
-      }
+      },
+      await createRouteMapPlugin(vehicleData, chartWidth)
     ]
   };
   return chartJSNodeCanvas.renderToBuffer(configuration);
