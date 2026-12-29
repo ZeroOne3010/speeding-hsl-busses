@@ -406,3 +406,54 @@ summary {
   min-height: 2.8em;
   margin: 0 0 6px;
 }
+
+.line-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: normal;
+}
+.line-legend-item svg {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 12px;
+}
+.chart-legend > .line-legend-item {
+  flex: 1 1 100%;
+}
+.speed-axis {
+  position: relative;
+  height: 26px;
+  border-top: 1px solid var(--chart-grid);
+  margin-bottom: 4px;
+}
+.speed-axis span {
+  position: absolute;
+  padding-top: 4px;
+  transform: translateX(-50%);
+}
+.speed-axis span:first-child {
+  transform: none;
+}
+.speed-axis span::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  height: 4px;
+  border-left: 1px solid var(--chart-grid);
+}
+.speed-axis span:first-child::before {
+  left: 0;
+}
+.chronology text {
+  font-size: 17px;
+  fill: var(--muted);
+}
+.chart-detail {
+  min-height: 2em;
+}
+.trend-week,
+.chronology g {
+  cursor: pointer;
+}
