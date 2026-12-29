@@ -45,6 +45,7 @@ RUN npm ci --omit=dev
 COPY --from=build /app/dist /app/dist
 COPY --from=build /app/stats-site /app/stats-site
 COPY --from=build /app/stats-cache /app/stats-cache
+COPY --from=build /app/assets/eskolantie-map.png /app/assets/eskolantie-map.png
 
 # Copy supervisor configuration
 COPY supervisord.conf /etc/supervisor/supervisord.conf

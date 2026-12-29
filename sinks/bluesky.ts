@@ -14,7 +14,7 @@ export const initializeBlueskySink = async ({ username, password }: BlueskyOptio
     name: "bluesky",
     handle: async ({ message, chartBuffer, vehicleData }) => {
       const upload = await bskyAgent.uploadBlob(chartBuffer, { encoding: "image/png" });
-      const altText = `Bussin ${vehicleData.line} (${vehicleData.operatorName} auto ${vehicleData.vehicleNumber}) nopeuskäyrä. ${vehicleData.observations.length} mittauspistettä.`;
+      const altText = `Bussin ${vehicleData.line} (${vehicleData.operatorName} auto ${vehicleData.vehicleNumber}) nopeuskäyrä ja Eskolantien kartta, jolla näkyvät mittauspisteet, ajosuunta, pysäkit ja suojatiet. ${vehicleData.observations.length} mittauspistettä.`;
       const post = await bskyAgent.post({
         text: message,
         embed: {
