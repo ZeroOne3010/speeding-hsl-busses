@@ -969,7 +969,7 @@ const renderReport = (report) => {
         (total.max === null ? "" : " Suurin mittaus: " + formatNumber(total.max) + " km/h."),
       "muted"
     ),
-    createElement("p", "33 km/h on vertailuraja (3 km/h yli rajoituksen), ei virallinen mittaustoleranssi.", "muted"),
+    createElement("p", "33 km/h = 10 % yli rajoituksen.", "muted"),
     renderTimeOfDay(report),
     renderLineStats(report, SPEED_RANGE_MAXIMUM),
     renderTraffic(report),
@@ -1103,7 +1103,7 @@ const createHistoricalTrend = (index, year) => {
     legend,
     chart,
     detail,
-    createElement("p", "33 km/h on vertailuraja, ei virallinen mittaustoleranssi.", "muted")
+    createElement("p", "33 km/h = 10 % yli rajoituksen.", "muted")
   );
   return section;
 };
