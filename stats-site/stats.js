@@ -931,6 +931,42 @@ const renderLineStats = (report, scaleMaximum) => {
   return section;
 };
 
+const renderSchedule = (period) => {
+  const section = createElement("section", undefined, "lines");
+  section.append(
+    createElement("h2", "Nopeus ja aikataulu"),
+    createElement(
+      "p",
+      "Ohituksen huippunopeus ja aikataulutilanne huippunopeuden hetkellä. Linjat 61 ja 61N yhdessä.",
+      "muted"
+    )
+  );
+  const status = createElement("p", "Ladataan aikataulutilastoja…", "muted");
+  section.append(status);
+  const url = "/data/schedule-v1/" + period.kind + "/" + period.start + ".json";
+  fetchJson(url).then((snapshot) => {
+    const metric = createSelect("schedule-metric", "Tunnusluku", [
+      ["median", "Mediaani"],
+      ["p95", "P95"]
+    ]);
+    const grid = createElement("div", undefined, "schedule-grid-scroll");
+    grid.tabIndex = 0;
+    grid.setAttribute("aria-label", "Nopeuskuvaajat, vieritettävissä sivusuunnassa");
+    const render = () => {
+      const dark = document.documentElement.dataset.theme === "dark";
+      grid.innerHTML = createScheduleGrid(snapshot, metric.select.value, dark);
+    };
+    metric.select.addEventListener("change", render);
+    const observer = new MutationObserver(render);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    status.replaceWith(metric.container, grid, createLink("Lataa aikataulutilastojen JSON", url));
+    render();
+  }).catch((error) => {
+    status.textContent = error.message === "404" ? "Aikataulutilastoja ei ole vielä tallennettu." : "Aikataulutilastot eivät ole saatavilla.";
+  });
+  return section;
+};
+
 const renderReport = (report) => {
   const { period, total } = report;
   renderPeriodNavigation(Number(period.start.slice(0, 4)), false);
@@ -970,6 +1006,7 @@ const renderReport = (report) => {
       "muted"
     ),
     createElement("p", "33 km/h = 10 % yli rajoituksen.", "muted"),
+    renderSchedule(period),
     renderTimeOfDay(report),
     renderLineStats(report, SPEED_RANGE_MAXIMUM),
     renderTraffic(report),

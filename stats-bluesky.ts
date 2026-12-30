@@ -1,6 +1,6 @@
 import { BskyAgent } from "@atproto/api";
-import { ChartJSNodeCanvas } from "chartjs-node-canvas";
-import { ChartConfiguration } from "chart.js";
+import { createCanvas, loadImage } from "canvas";
+import path from "path";
 import {
   PERIOD_KINDS,
   StatsPeriod,
@@ -10,9 +10,12 @@ import {
   addDays,
   getLatestCompletedPeriod
 } from "./stats";
-import { StatsSnapshot, loadSnapshot } from "./stats-store";
+import { DEFAULT_STATS_CACHE_DIR, loadSnapshot } from "./stats-store";
+import { ScheduleSnapshot, loadScheduleSnapshot } from "./stats-schedule";
 
-const MAX_CHART_LINES = 12;
+const { createScheduleGrid } = require(path.join(process.cwd(), "stats-site", "schedule-grid.js")) as {
+  createScheduleGrid: (report: ScheduleSnapshot, metric: "median" | "p95") => string;
+};
 const numberFormat = new Intl.NumberFormat("fi-FI", { maximumFractionDigits: 1 });
 const dateFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC" });
 const monthFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC", month: "long", year: "numeric" });
@@ -60,66 +63,17 @@ export const createSummaryRecordKey = (period: StatsPeriod): string => {
   return encodedTimestamp + (period.kind === "week" ? "zy" : "zz");
 };
 
-const getChartLines = (report: StatsReport): StatsReport["lines"] =>
-  [...report.lines].sort((first, second) => second.n - first.n).slice(0, MAX_CHART_LINES);
-
-export const createSummaryChart = async (report: StatsReport): Promise<Buffer> => {
-  const lines = getChartLines(report);
-  const rows = [report.total, ...lines];
-  const canvas = new ChartJSNodeCanvas({
-    width: 1024,
-    height: Math.max(500, 180 + (lines.length + 1) * 42),
-    backgroundColour: "white"
-  });
-  const configuration: ChartConfiguration = {
-    type: "bar",
-    data: {
-      labels: ["Kaikki (" + report.total.n + ")", ...lines.map((line) => "Linja " + line.line + " (" + line.n + ")")],
-      datasets: [
-        {
-          label: "≤ 30 km/h",
-          data: rows.map((row) => percentage(row.n - row.over30, row.n)),
-          backgroundColor: "#1c8763"
-        },
-        {
-          label: "30 < nopeus ≤ 33 km/h",
-          data: rows.map((row) => percentage(row.over30 - row.over33, row.n)),
-          backgroundColor: "#e8bc5c"
-        },
-        {
-          label: "> 33 km/h",
-          data: rows.map((row) => percentage(row.over33, row.n)),
-          backgroundColor: "#b33442"
-        }
-      ]
-    },
-    options: {
-      indexAxis: "y",
-      responsive: false,
-      animation: false,
-      scales: {
-        x: { stacked: true, min: 0, max: 100, ticks: { callback: (value) => value + " %", font: { size: 16 } } },
-        y: { stacked: true, ticks: { font: { size: 17 } } }
-      },
-      plugins: {
-        title: { display: true, text: "Puksun bussit · " + formatPeriodLabel(report.period), font: { size: 22 } },
-        subtitle: {
-          display: true,
-          text:
-            "Tallennetut ohitukset · " +
-            formatCoverage(report) +
-            (report.lines.length > MAX_CHART_LINES ? " · 12 eniten mitattua linjaa" : "")
-        },
-        legend: { position: "bottom", labels: { font: { size: 16 } } }
-      }
-    }
-  };
-  return canvas.renderToBuffer(configuration);
+export const createSummaryChart = async (schedule: ScheduleSnapshot): Promise<Buffer> => {
+  const image = await loadImage(Buffer.from(createScheduleGrid(schedule, "median")));
+  const canvas = createCanvas(image.width, image.height);
+  canvas.getContext("2d").drawImage(image, 0, 0);
+  return canvas.toBuffer("image/png");
 };
 
 export const publishReport = async (
   agent: BskyAgent,
   report: StatsReport,
+  schedule: ScheduleSnapshot,
   baseUrl: string,
   renderChart = createSummaryChart
 ): Promise<void> => {
@@ -142,19 +96,16 @@ export const publishReport = async (
   }
 
   const text = createSummaryText(report, baseUrl);
-  const chartBuffer = await renderChart(report);
+  if (schedule.period.kind !== report.period.kind || schedule.period.start !== report.period.start) {
+    throw new Error("Schedule statistics period does not match");
+  }
+  const chartBuffer = await renderChart(schedule);
   const upload = await agent.uploadBlob(chartBuffer, { encoding: "image/png" });
   const altText =
-    "Ohitusten nopeusjakauma linjoittain. " +
-    getChartLines(report)
-      .map(
-        (line) =>
-          `Linja ${line.line}: ${line.n}, yli 30 ${formatPercentage(line.over30, line.n)}, yli 33 ${formatPercentage(
-            line.over33,
-            line.n
-          )}.`
-      )
-      .join(" ");
+    "Kuusi kuvaajaa: linjojen 61(N), 69 ja 70 huippunopeuksien mediaanit etelään ja pohjoiseen. " +
+    "Värit erottavat etuajassa, ajallaan, myöhässä ja erittäin myöhässä kulkevat bussit. " +
+    (report.period.kind === "week" ? "Aika neljän tunnin jaksoissa. " : "Aika päivittäin. ") +
+    "Vain vähintään viiden ohituksen ryhmät näytetään. Keltainen viiva on 30 km/h. Tarkat arvot tilastosivulla.";
   const url = getReportUrl(report.period, baseUrl);
   const byteStart = Buffer.byteLength(text.slice(0, text.lastIndexOf(url)));
   await agent.api.com.atproto.repo.createRecord({
@@ -199,18 +150,19 @@ export const startStatsPublisher = (
     }
     publishing = true;
     try {
-      const reports = getPublishablePeriods(firstEndDate)
+      const reports = getPublishablePeriods(firstEndDate, Date.now())
         .filter((period) => lastPublishedPeriod.get(period.kind) !== period.start)
-        .map((period) => loadSnapshot(dbPath, period.kind, period.start))
-        .filter((report): report is StatsSnapshot => !!report && report.total.n > 0);
-      if (!reports.length) {
-        return;
-      }
+        .flatMap((period) => {
+          const report = loadSnapshot(dbPath, period.kind, period.start);
+          const schedule = loadScheduleSnapshot(dbPath, period.kind, period.start, DEFAULT_STATS_CACHE_DIR);
+          return report && report.total.n > 0 && schedule ? [{ report, schedule }] : [];
+        });
+      if (!reports.length) return;
 
       const agent = new BskyAgent({ service: "https://bsky.social" });
       await agent.login({ identifier: username, password });
-      for (const report of reports) {
-        await publishReport(agent, report, baseUrl);
+      for (const { report, schedule } of reports) {
+        await publishReport(agent, report, schedule, baseUrl);
         lastPublishedPeriod.set(report.period.kind, report.period.start);
       }
     } catch (error) {

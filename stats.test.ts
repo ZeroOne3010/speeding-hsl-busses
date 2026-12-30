@@ -266,11 +266,13 @@ test("publishing never duplicates a report on a fresh client and does not post e
         }
       } as unknown as BskyAgent);
     const chart = async () => Buffer.from("fake test chart");
-    await publishReport(mock(), report, "https://puksunbussit.example", chart);
-    await publishReport(mock(), report, "https://puksunbussit.example", chart);
+    const schedule = { schemaVersion: 1 as const, generatedAt: report.generatedAt, period, cells: [] };
+    await publishReport(mock(), report, schedule, "https://puksunbussit.example", chart);
+    await publishReport(mock(), report, schedule, "https://puksunbussit.example", chart);
     await publishReport(
       mock(),
       readReport(dbPath, createPeriod("month", "2026-09-01")),
+      schedule,
       "https://puksunbussit.example",
       chart
     );

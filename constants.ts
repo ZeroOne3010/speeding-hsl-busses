@@ -132,12 +132,16 @@ export const scheduleOffsetColors: Record<string, string> = {
   "early": "#a8d5a8"
 };
 
-const offsetToColor = (offsetFromSchedule: number): string => {
-  if (offsetFromSchedule <= -240) return scheduleOffsetColors["very late"];
-  if (offsetFromSchedule <= -120) return scheduleOffsetColors["late"];
-  if (offsetFromSchedule < 120) return scheduleOffsetColors["on time"];
-  return scheduleOffsetColors["early"];
+export type ScheduleCategory = "early" | "on time" | "late" | "very late";
+
+export const getScheduleCategory = (offsetFromSchedule: number): ScheduleCategory => {
+  if (offsetFromSchedule <= -240) return "very late";
+  if (offsetFromSchedule <= -120) return "late";
+  if (offsetFromSchedule < 120) return "on time";
+  return "early";
 };
+
+const offsetToColor = (offsetFromSchedule: number): string => scheduleOffsetColors[getScheduleCategory(offsetFromSchedule)];
 
 export const buildLabelsAndValues = (
   observations: Pick<Observation, "speed" | "timestamp" | "offsetFromSchedule" | "doorsOpen">[]

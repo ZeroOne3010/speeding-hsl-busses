@@ -46,7 +46,7 @@ const localDateTimeFormat = new Intl.DateTimeFormat("en-GB", {
   hourCycle: "h23"
 });
 
-const localDateAndHour = (timestampMs: number): { date: string; hour: number } => {
+export const localDateAndHour = (timestampMs: number): { date: string; hour: number } => {
   const parts = localDateTimeFormat.formatToParts(timestampMs);
   const getPart = (type: Intl.DateTimeFormatPartTypes): string => parts.find((part) => part.type === type)!.value;
   return { date: [getPart("year"), getPart("month"), getPart("day")].join("-"), hour: Number(getPart("hour")) };

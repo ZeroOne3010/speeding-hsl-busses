@@ -4,10 +4,13 @@ import path from "path";
 import { PeriodKind, StatsPeriod, createPeriod } from "./stats";
 import { DEFAULT_STATS_CACHE_DIR, listSnapshotIndex, loadSnapshot } from "./stats-store";
 
+import { loadScheduleSnapshot } from "./stats-schedule";
+
 const SITE_FILES: Record<string, { fileName: string; contentType: string }> = {
   "/": { fileName: "index.html", contentType: "text/html; charset=utf-8" },
   "/theme.js": { fileName: "theme.js", contentType: "text/javascript; charset=utf-8" },
   "/stats.js": { fileName: "stats.js", contentType: "text/javascript; charset=utf-8" },
+  "/schedule-grid.js": { fileName: "schedule-grid.js", contentType: "text/javascript; charset=utf-8" },
   "/stats.css": { fileName: "stats.css", contentType: "text/css; charset=utf-8" }
 };
 
@@ -61,6 +64,22 @@ export const startStatsServer = (
           url: getSnapshotDataPath(summary.period)
         }));
         sendJson(response, index, "public, max-age=300");
+        return;
+      }
+
+      const scheduleMatch = url.pathname.match(/^\/data\/schedule-v1\/(week|month)\/(\d{4}-\d{2}-\d{2})\.json$/);
+      if (scheduleMatch) {
+        const kind = scheduleMatch[1] as PeriodKind;
+        const start = scheduleMatch[2];
+        try {
+          createPeriod(kind, start);
+        } catch {
+          response.writeHead(400).end("Virheellinen ajanjakso.");
+          return;
+        }
+        const snapshot = loadScheduleSnapshot(dbPath, kind, start, cacheDir);
+        if (!snapshot) response.writeHead(404).end("Ei löytynyt.");
+        else sendJson(response, snapshot, "public, max-age=31536000, immutable");
         return;
       }
 
