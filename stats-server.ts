@@ -5,12 +5,14 @@ import { PeriodKind, StatsPeriod, createPeriod } from "./stats";
 import { DEFAULT_STATS_CACHE_DIR, listSnapshotIndex, loadSnapshot } from "./stats-store";
 
 import { loadScheduleSnapshot } from "./stats-schedule";
+import { createYearPeriod, listYearSnapshots, loadYearSnapshot } from "./stats-year";
 
 const SITE_FILES: Record<string, { fileName: string; contentType: string }> = {
   "/": { fileName: "index.html", contentType: "text/html; charset=utf-8" },
   "/theme.js": { fileName: "theme.js", contentType: "text/javascript; charset=utf-8" },
   "/stats.js": { fileName: "stats.js", contentType: "text/javascript; charset=utf-8" },
   "/schedule-grid.js": { fileName: "schedule-grid.js", contentType: "text/javascript; charset=utf-8" },
+  "/year-overview.js": { fileName: "year-overview.js", contentType: "text/javascript; charset=utf-8" },
   "/stats.css": { fileName: "stats.css", contentType: "text/css; charset=utf-8" }
 };
 
@@ -64,6 +66,27 @@ export const startStatsServer = (
           url: getSnapshotDataPath(summary.period)
         }));
         sendJson(response, index, "public, max-age=300");
+        return;
+      }
+
+      if (url.pathname === "/data/year-v1/index.json") {
+        const index = listYearSnapshots(dbPath, cacheDir).map(({ period }) => ({
+          period, url: "/data/year-v1/" + period.start + ".json"
+        }));
+        sendJson(response, index, "public, max-age=300");
+        return;
+      }
+      const yearMatch = url.pathname.match(/^\/data\/year-v1\/(\d{4}-01-01)\.json$/);
+      if (yearMatch) {
+        try {
+          createYearPeriod(yearMatch[1]);
+        } catch {
+          response.writeHead(400).end("Virheellinen ajanjakso.");
+          return;
+        }
+        const snapshot = loadYearSnapshot(dbPath, yearMatch[1], cacheDir);
+        if (!snapshot) response.writeHead(404).end("Ei löytynyt.");
+        else sendJson(response, snapshot, "public, max-age=31536000, immutable");
         return;
       }
 

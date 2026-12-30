@@ -12,9 +12,13 @@ import {
 } from "./stats";
 import { DEFAULT_STATS_CACHE_DIR, loadSnapshot } from "./stats-store";
 import { ScheduleSnapshot, loadScheduleSnapshot } from "./stats-schedule";
+import { YearPeriod, YearSnapshot, getLatestCompletedYear, loadYearSnapshot } from "./stats-year";
 
 const { createScheduleGrid } = require(path.join(process.cwd(), "stats-site", "schedule-grid.js")) as {
-  createScheduleGrid: (report: ScheduleSnapshot, metric: "median" | "p95") => string;
+  createScheduleGrid: (report: ScheduleSnapshot | YearSnapshot, metric: "median" | "p95") => string;
+};
+const { createYearOverview } = require(path.join(process.cwd(), "stats-site", "year-overview.js")) as {
+  createYearOverview: (report: YearSnapshot) => string;
 };
 const numberFormat = new Intl.NumberFormat("fi-FI", { maximumFractionDigits: 1 });
 const dateFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC" });
@@ -31,10 +35,10 @@ const formatPeriodLabel = (period: StatsPeriod): string => {
   return dateFormat.format(parseDate(period.start)) + "–" + dateFormat.format(parseDate(addDays(period.end, -1)));
 };
 
-const getReportUrl = (period: StatsPeriod, baseUrl: string): string =>
+const getReportUrl = (period: StatsPeriod | YearPeriod, baseUrl: string): string =>
   baseUrl.replace(/\/$/, "") + "/?period=" + period.kind + "&start=" + period.start;
 
-const formatCoverage = (report: StatsReport): string =>
+const formatCoverage = (report: Pick<StatsReport, "daysObserved" | "daysInPeriod" | "excludedOutliers">): string =>
   `Mittauksia ${report.daysObserved}/${report.daysInPeriod} päivältä.` +
   (report.excludedOutliers ? ` Mittausvirheiden vuoksi hylättyjä ohituksia: ${report.excludedOutliers}.` : "");
 
@@ -51,9 +55,15 @@ export const createSummaryText = (report: StatsReport, baseUrl: string): string 
   )}\n${getReportUrl(period, baseUrl)}${hashtag}`;
 };
 
-// Feed posts require timestamp identifiers (TIDs). Reserve the last two clock IDs
+export const createYearSummaryText = (report: YearSnapshot, baseUrl: string): string => {
+  const { period, total } = report;
+  const speed = (value: number | null) => value === null ? "–" : numberFormat.format(value) + " km/h";
+  return `Vuosi ${period.start.slice(0, 4)}: ${numberFormat.format(total.n)} ohitusta. Mediaani ${speed(total.median)}, P95 ${speed(total.p95)}. Yli 33 km/h: ${formatPercentage(total.over33, total.n)}. ${formatCoverage(report)}\n${getReportUrl(period, baseUrl)}\n#PuksunBussit_vuositilasto`;
+};
+
+// Feed posts require timestamp identifiers (TIDs). Reserve the last three clock IDs
 // for summary posts; the existing bot uses ordinary generated TIDs.
-export const createSummaryRecordKey = (period: StatsPeriod): string => {
+export const createSummaryRecordKey = (period: StatsPeriod | YearPeriod): string => {
   const alphabet = "234567abcdefghijklmnopqrstuvwxyz";
   let timestampMicros = period.to * 1000000;
   let encodedTimestamp = "";
@@ -61,53 +71,48 @@ export const createSummaryRecordKey = (period: StatsPeriod): string => {
     encodedTimestamp = alphabet[timestampMicros % 32] + encodedTimestamp;
     timestampMicros = Math.floor(timestampMicros / 32);
   }
-  return encodedTimestamp + (period.kind === "week" ? "zy" : "zz");
+  return encodedTimestamp + (period.kind === "year" ? "zx" : period.kind === "week" ? "zy" : "zz");
 };
 
-export const createSummaryChart = async (schedule: ScheduleSnapshot): Promise<Buffer> => {
-  const image = await loadImage(Buffer.from(createScheduleGrid(schedule, "median")));
+const renderSvg = async (svg: string): Promise<Buffer> => {
+  const image = await loadImage(Buffer.from(svg));
   const canvas = createCanvas(image.width, image.height);
   canvas.getContext("2d").drawImage(image, 0, 0);
   return canvas.toBuffer("image/png");
 };
 
-export const publishReport = async (
+export const createSummaryChart = (schedule: ScheduleSnapshot | YearSnapshot): Promise<Buffer> =>
+  renderSvg(createScheduleGrid(schedule, "median"));
+
+export const createYearChart = (report: YearSnapshot): Promise<Buffer> =>
+  renderSvg(createYearOverview(report));
+
+type SummaryImage = { render: () => Promise<Buffer>; alt: string };
+
+const publishSummary = async (
   agent: BskyAgent,
-  report: StatsReport,
-  schedule: ScheduleSnapshot,
-  baseUrl: string,
-  renderChart = createSummaryChart
+  period: StatsPeriod | YearPeriod,
+  text: string,
+  charts: SummaryImage[]
 ): Promise<void> => {
-  if (!report.total.n) {
-    return;
-  }
   const repo = agent.session?.did;
-  if (!repo) {
-    throw new Error("Bluesky session missing");
-  }
+  if (!repo) throw new Error("Bluesky session missing");
   const collection = "app.bsky.feed.post";
-  const rkey = createSummaryRecordKey(report.period);
+  const rkey = createSummaryRecordKey(period);
   try {
     await agent.api.com.atproto.repo.getRecord({ repo, collection, rkey });
     return;
   } catch (error) {
-    if ((error as { error?: string }).error !== "RecordNotFound") {
-      throw error;
-    }
+    if ((error as { error?: string }).error !== "RecordNotFound") throw error;
   }
 
-  const richText = new RichText({ text: createSummaryText(report, baseUrl) });
+  const richText = new RichText({ text });
   richText.detectFacetsWithoutResolution();
-  if (schedule.period.kind !== report.period.kind || schedule.period.start !== report.period.start) {
-    throw new Error("Schedule statistics period does not match");
+  const images = [];
+  for (const chart of charts) {
+    const upload = await agent.uploadBlob(await chart.render(), { encoding: "image/png" });
+    images.push({ image: upload.data.blob, alt: chart.alt });
   }
-  const chartBuffer = await renderChart(schedule);
-  const upload = await agent.uploadBlob(chartBuffer, { encoding: "image/png" });
-  const altText =
-    "Kuusi kuvaajaa: linjojen 61(N), 69 ja 70 huippunopeuksien mediaanit etelään ja pohjoiseen. " +
-    "Värit erottavat etuajassa, ajallaan, myöhässä ja erittäin myöhässä kulkevat bussit. " +
-    (report.period.kind === "week" ? "Aika neljän tunnin jaksoissa. " : "Aika päivittäin. ") +
-    "Vain vähintään viiden ohituksen ryhmät näytetään. Katkoviiva yhdistää pisteet puuttuvien jaksojen yli. Keltainen viiva on 30 km/h. Tarkat arvot tilastosivulla.";
   await agent.api.com.atproto.repo.createRecord({
     repo,
     collection,
@@ -117,10 +122,46 @@ export const publishReport = async (
       text: richText.text,
       createdAt: new Date().toISOString(),
       langs: ["fi"],
-      embed: { $type: "app.bsky.embed.images", images: [{ image: upload.data.blob, alt: altText }] },
+      embed: { $type: "app.bsky.embed.images", images },
       facets: richText.facets
     }
   });
+};
+
+const scheduleAltText = (kind: PeriodKind | "year"): string =>
+  "Kuusi kuvaajaa: linjojen 61(N), 69 ja 70 huippunopeuksien mediaanit etelään ja pohjoiseen. " +
+  "Värit erottavat etuajassa, ajallaan, myöhässä ja erittäin myöhässä kulkevat bussit. " +
+  (kind === "year" ? "Aika kuukausittain. " : kind === "week" ? "Aika neljän tunnin jaksoissa. " : "Aika päivittäin. ") +
+  "Vain vähintään viiden ohituksen ryhmät näytetään. Katkoviiva yhdistää pisteet puuttuvien jaksojen yli. Keltainen viiva on 30 km/h. Tarkat arvot tilastosivulla.";
+
+export const publishReport = async (
+  agent: BskyAgent,
+  report: StatsReport,
+  schedule: ScheduleSnapshot,
+  baseUrl: string,
+  renderChart = createSummaryChart
+): Promise<void> => {
+  if (!report.total.n) return;
+  if (schedule.period.kind !== report.period.kind || schedule.period.start !== report.period.start) {
+    throw new Error("Schedule statistics period does not match");
+  }
+  await publishSummary(agent, report.period, createSummaryText(report, baseUrl), [
+    { render: () => renderChart(schedule), alt: scheduleAltText(report.period.kind) }
+  ]);
+};
+
+export const publishYearReport = async (
+  agent: BskyAgent,
+  report: YearSnapshot,
+  baseUrl: string,
+  renderOverview = createYearChart,
+  renderSchedule = createSummaryChart
+): Promise<void> => {
+  if (!report.total.n) return;
+  await publishSummary(agent, report.period, createYearSummaryText(report, baseUrl), [
+    { render: () => renderOverview(report), alt: "Vuoden ohitusten määrä, mediaani, P95 ja yli 33 km/h ajaneiden osuus. Kuukausittaiset kuvaajat ylinopeuksien osuudesta, huippunopeuksista ja ohitusten määrästä. Tarkat luvut tilastosivulla." },
+    { render: () => renderSchedule(report), alt: scheduleAltText("year") }
+  ]);
 };
 
 // End dates are the first local dates after completed periods.
@@ -130,17 +171,25 @@ export const getPublishablePeriods = (firstEndDate: string, now = Date.now(), in
   return kinds.map((kind) => getLatestCompletedPeriod(kind, now)).filter((period) => period.end >= firstEndDate);
 };
 
+export const getPublishableYear = (firstEndDate: string, now = Date.now()): YearPeriod | null => {
+  parseDate(firstEndDate);
+  const year = getLatestCompletedYear(now);
+  return year.end >= firstEndDate ? year : null;
+};
+
 export const startStatsPublisher = (
   dbPath: string,
   username: string,
   password: string,
   baseUrl: string,
   firstEndDate: string,
-  includeMonthly = false
+  includeMonthly = false,
+  firstYearEndDate?: string
 ): NodeJS.Timeout => {
   parseDate(firstEndDate);
+  if (firstYearEndDate) parseDate(firstYearEndDate);
   let publishing = false;
-  const lastPublishedPeriod = new Map<PeriodKind, string>();
+  const lastPublishedPeriod = new Map<PeriodKind | "year", string>();
   const publishNewReports = async (): Promise<void> => {
     if (publishing) {
       return;
@@ -154,13 +203,21 @@ export const startStatsPublisher = (
           const schedule = loadScheduleSnapshot(dbPath, period.kind, period.start, DEFAULT_STATS_CACHE_DIR);
           return report && report.total.n > 0 && schedule ? [{ report, schedule }] : [];
         });
-      if (!reports.length) return;
+      const year = firstYearEndDate ? getPublishableYear(firstYearEndDate) : null;
+      const yearlyReport = year && lastPublishedPeriod.get("year") !== year.start
+        ? loadYearSnapshot(dbPath, year.start, DEFAULT_STATS_CACHE_DIR)
+        : null;
+      if (!reports.length && !yearlyReport?.total.n) return;
 
       const agent = new BskyAgent({ service: "https://bsky.social" });
       await agent.login({ identifier: username, password });
       for (const { report, schedule } of reports) {
         await publishReport(agent, report, schedule, baseUrl);
         lastPublishedPeriod.set(report.period.kind, report.period.start);
+      }
+      if (yearlyReport?.total.n) {
+        await publishYearReport(agent, yearlyReport, baseUrl);
+        lastPublishedPeriod.set("year", yearlyReport.period.start);
       }
     } catch (error) {
       console.error("Stats publisher failed", error);
