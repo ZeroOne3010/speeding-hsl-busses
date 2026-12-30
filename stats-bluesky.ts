@@ -1,4 +1,4 @@
-import { BskyAgent } from "@atproto/api";
+import { BskyAgent, RichText } from "@atproto/api";
 import { createCanvas, loadImage } from "canvas";
 import path from "path";
 import {
@@ -45,9 +45,10 @@ export const createSummaryText = (report: StatsReport, baseUrl: string): string 
     total.over33,
     total.n
   )}.`;
+  const hashtag = period.kind === "week" ? "\n#PuksunBussit_viikkotilasto" : "";
   return `${title}: ${numberFormat.format(total.n)} ohitusta. ${speedLimitText} ${formatCoverage(
     report
-  )}\n${getReportUrl(period, baseUrl)}`;
+  )}\n${getReportUrl(period, baseUrl)}${hashtag}`;
 };
 
 // Feed posts require timestamp identifiers (TIDs). Reserve the last two clock IDs
@@ -95,7 +96,8 @@ export const publishReport = async (
     }
   }
 
-  const text = createSummaryText(report, baseUrl);
+  const richText = new RichText({ text: createSummaryText(report, baseUrl) });
+  richText.detectFacetsWithoutResolution();
   if (schedule.period.kind !== report.period.kind || schedule.period.start !== report.period.start) {
     throw new Error("Schedule statistics period does not match");
   }
@@ -106,32 +108,26 @@ export const publishReport = async (
     "Värit erottavat etuajassa, ajallaan, myöhässä ja erittäin myöhässä kulkevat bussit. " +
     (report.period.kind === "week" ? "Aika neljän tunnin jaksoissa. " : "Aika päivittäin. ") +
     "Vain vähintään viiden ohituksen ryhmät näytetään. Katkoviiva yhdistää pisteet puuttuvien jaksojen yli. Keltainen viiva on 30 km/h. Tarkat arvot tilastosivulla.";
-  const url = getReportUrl(report.period, baseUrl);
-  const byteStart = Buffer.byteLength(text.slice(0, text.lastIndexOf(url)));
   await agent.api.com.atproto.repo.createRecord({
     repo,
     collection,
     rkey,
     record: {
       $type: collection,
-      text,
+      text: richText.text,
       createdAt: new Date().toISOString(),
       langs: ["fi"],
       embed: { $type: "app.bsky.embed.images", images: [{ image: upload.data.blob, alt: altText }] },
-      facets: [
-        {
-          index: { byteStart, byteEnd: byteStart + Buffer.byteLength(url) },
-          features: [{ $type: "app.bsky.richtext.facet#link", uri: url }]
-        }
-      ]
+      facets: richText.facets
     }
   });
 };
 
 // End dates are the first local dates after completed periods.
-export const getPublishablePeriods = (firstEndDate: string, now = Date.now()): StatsPeriod[] => {
+export const getPublishablePeriods = (firstEndDate: string, now = Date.now(), includeMonthly = false): StatsPeriod[] => {
   parseDate(firstEndDate);
-  return PERIOD_KINDS.map((kind) => getLatestCompletedPeriod(kind, now)).filter((period) => period.end >= firstEndDate);
+  const kinds = includeMonthly ? PERIOD_KINDS : (["week"] as const);
+  return kinds.map((kind) => getLatestCompletedPeriod(kind, now)).filter((period) => period.end >= firstEndDate);
 };
 
 export const startStatsPublisher = (
@@ -139,7 +135,8 @@ export const startStatsPublisher = (
   username: string,
   password: string,
   baseUrl: string,
-  firstEndDate: string
+  firstEndDate: string,
+  includeMonthly = false
 ): NodeJS.Timeout => {
   parseDate(firstEndDate);
   let publishing = false;
@@ -150,7 +147,7 @@ export const startStatsPublisher = (
     }
     publishing = true;
     try {
-      const reports = getPublishablePeriods(firstEndDate, Date.now())
+      const reports = getPublishablePeriods(firstEndDate, Date.now(), includeMonthly)
         .filter((period) => lastPublishedPeriod.get(period.kind) !== period.start)
         .flatMap((period) => {
           const report = loadSnapshot(dbPath, period.kind, period.start);
