@@ -92,7 +92,7 @@ const offsetFormat = new Intl.DateTimeFormat("en-GB", {
 });
 
 // Helsinki midnight is on the preceding UTC date, before any DST change that day.
-const getMidnightTimestamp = (dateString: string): number => {
+export const getMidnightTimestamp = (dateString: string): number => {
   const utcMidnight = parseDate(dateString).getTime();
   const offset = offsetFormat.formatToParts(utcMidnight).find((part) => part.type === "timeZoneName")?.value;
   const match = offset?.match(/^GMT([+-])(\d{2}):(\d{2})$/);

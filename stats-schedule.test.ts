@@ -14,8 +14,10 @@ import {
   loadScheduleSnapshot,
   readScheduleReports
 } from "./stats-schedule";
+import { backfillSnapshots } from "./stats-store";
 import { createSummaryChart } from "./stats-bluesky";
 import { startStatsServer } from "./stats-server";
+import { publishReportFiles } from "./stats-static";
 
 const fixture = () => {
   const directory = mkdtempSync(join(tmpdir(), "schedule-test-"));
@@ -123,7 +125,9 @@ test("schedule snapshots are immutable, cacheable, and served without calculatin
   const { directory, dbPath, db, add, cleanup } = fixture();
   const cache = join(directory, "cache");
   const period = createPeriod("week", "2026-12-21");
-  const server = startStatsServer(dbPath, 0, "127.0.0.1", cache);
+  const publicDir = join(directory, "public");
+  publishReportFiles(dbPath, publicDir, cache);
+  const server = startStatsServer(publicDir, 0);
   try {
     await once(server, "listening");
     const addr = server.address();
@@ -132,6 +136,8 @@ test("schedule snapshots are immutable, cacheable, and served without calculatin
     assert.equal((await fetch(url)).status, 404);
     for (let i = 0; i < 20; i++) add("61", "N", 30 + i, period.from + 7200, -1);
     assert.equal(await backfillScheduleSnapshots(dbPath, [period], cache), 1);
+    await backfillSnapshots(dbPath, cache, Date.parse("2026-12-28T01:00:00Z"));
+    publishReportFiles(dbPath, publicDir, cache);
     const response = await fetch(url);
     assert.match(response.headers.get("cache-control")!, /immutable/);
     const snapshot = (await response.json()) as NonNullable<ReturnType<typeof loadScheduleSnapshot>>;

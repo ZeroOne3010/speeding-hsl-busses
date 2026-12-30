@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { promises as fs } from "node:fs";
 import Database from "better-sqlite3";
-import { createSqliteSink } from "./sqlite";
-import { VehicleData } from "../types";
+import { createPassingStore } from "./passing-store";
+import { VehicleData } from "./types";
 
 const createVehicleData = (): VehicleData => ({
   startTime: "0800",
@@ -40,13 +40,15 @@ const createVehicleData = (): VehicleData => ({
   ]
 });
 
-test("sqlite sink persists buses and observations", async () => {
+test("passing store persists buses and observations", async () => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "hsl-bus-"));
   const dbPath = path.join(tempDir, "buses.db");
-  const sink = createSqliteSink({ dbPath });
+  const sink = createPassingStore({ dbPath });
   const vehicleData = createVehicleData();
 
-  await sink.handle({ message: "ignored", chartBuffer: Buffer.alloc(0), vehicleData });
+  const busId = await sink.savePassing(vehicleData);
+  assert.equal(busId, 1);
+  await sink.linkBlueskyPost(busId!, "3mp3lcghwdl2j");
 
   const db = new Database(dbPath, { readonly: true });
   const busRow = db.prepare("SELECT * FROM buses").get() as {
@@ -54,6 +56,8 @@ test("sqlite sink persists buses and observations", async () => {
     vehicle_number: number;
     observation_count: number;
     direction: string;
+    peak_observed_at: number;
+    bluesky_post_id: string;
   };
   const observationRows = db.prepare("SELECT * FROM observations ORDER BY timestamp").all() as Array<{
     speed_kph: number;
@@ -64,17 +68,19 @@ test("sqlite sink persists buses and observations", async () => {
   assert.equal(busRow.vehicle_number, 123);
   assert.equal(busRow.observation_count, 2);
   assert.equal(busRow.direction, "N");
+  assert.equal(busRow.peak_observed_at, 1700000060);
+  assert.equal(busRow.bluesky_post_id, "3mp3lcghwdl2j");
   assert.equal(observationRows.length, 2);
   assert.equal(observationRows[0].speed_kph, 35);
   assert.equal(observationRows[1].doors_open, 1);
   db.close();
 });
 
-test("sqlite sink does not throw on invalid paths", async () => {
-  const sink = createSqliteSink({ dbPath: "/dev/null/bus-data/buses.db" });
+test("passing store does not throw on invalid paths", async () => {
+  const sink = createPassingStore({ dbPath: "/dev/null/bus-data/buses.db" });
   const vehicleData = createVehicleData();
 
   await assert.doesNotReject(async () => {
-    await sink.handle({ message: "ignored", chartBuffer: Buffer.alloc(0), vehicleData });
+    assert.equal(await sink.savePassing(vehicleData), null);
   });
 });

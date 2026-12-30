@@ -468,3 +468,54 @@ summary {
   height: auto;
   min-width: 720px;
 }
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: minmax(25px, .7fr) repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  align-items: stretch;
+  text-align: center;
+}
+.calendar-header, .calendar-week { align-self: center; font-size: 13px; }
+.calendar-week { color: var(--muted); }
+a.calendar-week { color: var(--accent); font-weight: bold; }
+.calendar-day, .calendar-empty {
+  min-height: 65px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  gap: 1px;
+}
+.calendar-day { background: var(--track); border: 1px solid var(--border); text-decoration: none; color: var(--text); }
+.calendar-day:hover, .calendar-day:focus-visible { outline: 2px solid var(--accent); }
+.calendar-day strong { font-size: 16px; }
+.calendar-day small { font-size: 11px; color: var(--muted); }
+.calendar-empty { color: var(--muted); opacity: .6; }
+.calendar-speed { height: 3px; width: 75%; background: var(--border); border-radius: 2px; overflow: hidden; }
+.calendar-speed i { display: block; height: 100%; background: var(--chart-limit); }
+.posts-only, .calendar-day small.posts-only { color: var(--accent); }
+.day-row {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr .8fr 1fr 1fr;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  padding: 8px 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.day-row > a { font-size: 22px; line-height: 1; text-decoration: none; min-height: 30px; padding-top: 4px; }
+.day-heading { color: var(--muted); font-size: 13px; }
+.day-rejected { color: var(--muted); text-decoration: line-through; }
+.day-post-only { color: var(--muted); }
+@media (max-width: 420px) {
+  .calendar-section { padding: 9px; }
+  .calendar-grid { gap: 2px; }
+  .calendar-header, .calendar-week { font-size: 11px; }
+  .calendar-day strong { font-size: 14px; }
+  .calendar-day small { font-size: 10px; }
+  .day-row { gap: 3px; font-size: 14px; }
+  .day-heading { font-size: 11px; }
+}

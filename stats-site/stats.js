@@ -8,7 +8,7 @@ const MIN_PASSINGS_FOR_P95 = 20;
 const SPEED_RANGE_MAXIMUM = 100;
 
 const query = new URLSearchParams(location.search);
-const selectedPeriodKind = ["month", "year"].includes(query.get("period")) ? query.get("period") : "week";
+const selectedPeriodKind = ["month", "year", "calendar", "day"].includes(query.get("period")) ? query.get("period") : "week";
 const reportContainer = document.getElementById("report");
 const periodNavigation = document.getElementById("modes");
 const dateFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC" });
@@ -111,9 +111,10 @@ const renderPeriodNavigation = (year, isArchive) => {
       isArchive ? archivePath("month", year) : reportPath("month"),
       selectedPeriodKind === "month"
     ),
-    createLink("Vuodet", reportPath("year"), selectedPeriodKind === "year")
+    createLink("Vuodet", reportPath("year"), selectedPeriodKind === "year"),
+    createLink("Kalenteri", reportPath("calendar"), selectedPeriodKind === "calendar" || selectedPeriodKind === "day")
   );
-  if (selectedPeriodKind !== "year") periodNavigation.append(isArchive
+  if (selectedPeriodKind === "week" || selectedPeriodKind === "month") periodNavigation.append(isArchive
     ? createLink("Uusin jakso", reportPath(selectedPeriodKind))
     : createLink("Kehitys ja arkisto", archivePath(selectedPeriodKind, year)));
 };
@@ -1250,6 +1251,10 @@ const fetchJson = async (url) => {
 const loadPage = async () => {
   const year = query.get("year");
   const requestedStart = query.get("start");
+  if (selectedPeriodKind === "calendar" || selectedPeriodKind === "day") {
+    await loadCalendarPage(requestedStart, selectedPeriodKind === "day");
+    return;
+  }
   if (selectedPeriodKind === "year") {
     const index = await fetchJson("/data/year-v1/index.json");
     const selected = requestedStart ? index.find(({ period }) => period.start === requestedStart) : index[index.length - 1];
@@ -1284,6 +1289,6 @@ loadPage().catch((error) => {
       "p",
       error.message === "404" ? "Tilastoa ei ole tallennettu." : "Tilastot eivät ole juuri nyt saatavilla."
     ),
-    createLink("Selaa arkistoa", archivePath(selectedPeriodKind, currentYear))
+    createLink("Selaa arkistoa", selectedPeriodKind === "calendar" || selectedPeriodKind === "day" ? reportPath("calendar") : archivePath(selectedPeriodKind, currentYear))
   );
 });
