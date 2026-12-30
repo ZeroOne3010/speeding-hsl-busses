@@ -54,7 +54,6 @@ const devImageOutputDir = process.env.DEV_IMAGE_OUTPUT_DIR;
 const sqliteDbPath = process.env.SQLITE_DB_PATH ?? "/data/hsl-bus-observations.db";
 const passingStore = createPassingStore({ dbPath: sqliteDbPath });
 const debugEnabled = process.env.DEBUG === 'true' || process.env.DEBUG === '1';
-const hasCredentials = Boolean(user && password);
 const statsPort = Number(process.env.STATS_HTTP_PORT);
 const statsServerEnabled = Number.isInteger(statsPort) && statsPort > 0 && statsPort <= 65535;
 const statsPublisherEnabled = process.env.STATS_POST_ENABLED === "true";
@@ -91,21 +90,32 @@ if (statsPublisherEnabled) {
   }
 }
 
+// Authentication is lazy and shared across concurrent finished passings.
+let blueskyLogin: Promise<Awaited<ReturnType<typeof initializeBlueskySink>> | null> | null = null;
+let nextBlueskyLogin = 0;
+const getBlueskySink = async () => {
+  if (!user || !password || Date.now() < nextBlueskyLogin) return null;
+  if (!blueskyLogin) {
+    blueskyLogin = initializeBlueskySink({ username: user, password }).catch((error) => {
+      console.error("Bluesky login failed:", error);
+      nextBlueskyLogin = Date.now() + 60 * 1000;
+      blueskyLogin = null;
+      return null;
+    });
+  }
+  return blueskyLogin;
+};
+
 const sinks: OutputSink[] = [];
 const observationSinks: ObservationSink[] = [];
 
-mqttClient.on("connect", async function () {
+mqttClient.on("connect", function () {
   sinks.length = 0;
   observationSinks.length = 0;
-  const isDevImageMode = !hasCredentials && Boolean(devImageOutputDir);
   console.log("Connected as", user || "dev-local-mode");
   if (debugEnabled) {
     observationSinks.push(createConsoleDebugSink());
   }
-  const bskySink = hasCredentials
-    ? await initializeBlueskySink({ username: user as string, password: password as string })
-    : null;
-
   if (devImageOutputDir) {
     sinks.push(createDiskSink({ outputDir: devImageOutputDir }));
   }
@@ -147,6 +157,7 @@ mqttClient.on("connect", async function () {
     };
     try {
       const chartBuffer: Buffer = await createPngChart(vehicleData);
+      const bskySink = await getBlueskySink();
       if (bskySink) {
         try {
           await linkPost(await bskySink.publish({ message, chartBuffer, vehicleData }));
@@ -163,6 +174,7 @@ mqttClient.on("connect", async function () {
       }
     } catch (error) {
       console.error("Error creating chart:", error);
+      const bskySink = await getBlueskySink();
       if (bskySink) {
         try {
           await linkPost(await bskySink.publishChartFailure({ message, vehicleData }));
