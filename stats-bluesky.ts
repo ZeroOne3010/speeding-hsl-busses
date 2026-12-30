@@ -105,7 +105,7 @@ export const publishReport = async (
     "Kuusi kuvaajaa: linjojen 61(N), 69 ja 70 huippunopeuksien mediaanit etelään ja pohjoiseen. " +
     "Värit erottavat etuajassa, ajallaan, myöhässä ja erittäin myöhässä kulkevat bussit. " +
     (report.period.kind === "week" ? "Aika neljän tunnin jaksoissa. " : "Aika päivittäin. ") +
-    "Vain vähintään viiden ohituksen ryhmät näytetään. Keltainen viiva on 30 km/h. Tarkat arvot tilastosivulla.";
+    "Vain vähintään viiden ohituksen ryhmät näytetään. Katkoviiva yhdistää pisteet puuttuvien jaksojen yli. Keltainen viiva on 30 km/h. Tarkat arvot tilastosivulla.";
   const url = getReportUrl(report.period, baseUrl);
   const byteStart = Buffer.byteLength(text.slice(0, text.lastIndexOf(url)));
   await agent.api.com.atproto.repo.createRecord({

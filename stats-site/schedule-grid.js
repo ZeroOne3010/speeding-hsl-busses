@@ -142,11 +142,18 @@ const createScheduleGrid = (snapshot, metric = "median", dark = false) => {
         let previous = null;
         for (let slot = 0; slot < slotCount; slot++) {
           const cell = bySlot.get(slot);
-          if (!cell) {
-            previous = null;
-            continue;
+          if (!cell) continue;
+          if (previous) {
+            line(
+              x(previous.slot),
+              y(previous[metric]),
+              x(slot),
+              y(cell[metric]),
+              category.color,
+              2.5,
+              slot - previous.slot > 1 ? "6 5" : ""
+            );
           }
-          if (previous) line(x(slot - 1), y(previous[metric]), x(slot), y(cell[metric]), category.color, 2.5);
           const tooltip =
             slotLabel(slot) +
             " · " +
@@ -178,7 +185,7 @@ const createScheduleGrid = (snapshot, metric = "median", dark = false) => {
     text(legendX[index] + 38, 831, category.label, 18, "start");
   });
   text(width / 2, 858, "Etuajassa ≥2 min · ajallaan alle 2 min · myöhässä 2–4 min · erittäin myöhässä ≥4 min", 16);
-  text(width / 2, 883, "Vähintään " + minimumCount + " ohitusta / ryhmä · keltainen viiva: 30 km/h", 16);
+  text(width / 2, 883, "Vähintään " + minimumCount + " ohitusta / ryhmä · keltainen: 30 km/h · katkoviiva: puuttuvia jaksoja", 16);
   svg.push("</svg>");
   return svg.join("");
 };

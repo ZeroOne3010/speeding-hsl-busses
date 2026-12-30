@@ -155,19 +155,22 @@ test("schedule snapshots are immutable, cacheable, and served without calculatin
   }
 });
 
-test("SVG leaves gaps, hides sparse points, and uses one common expanded axis", () => {
+test("SVG bridges sparse slots with dashed segments and never invents points", () => {
   const { createScheduleGrid } = require("./stats-site/schedule-grid.js");
   const period = createPeriod("week", "2026-12-21");
   const cells = [
     { line: "61(N)", direction: "N", category: "late", slot: 1, n: 20, median: 35, p95: 44 },
     { line: "61(N)", direction: "N", category: "late", slot: 2, n: 4, median: 35, p95: 44 },
     { line: "61(N)", direction: "N", category: "late", slot: 3, n: 20, median: 36, p95: 45 },
-    { line: "61(N)", direction: "N", category: "early", slot: 4, n: 5, median: 31, p95: 48 }
+    { line: "61(N)", direction: "N", category: "early", slot: 4, n: 5, median: 31, p95: 48 },
+    { line: "61(N)", direction: "N", category: "late", slot: 4, n: 20, median: 36.5, p95: 45 }
   ];
   const median = createScheduleGrid({ period, cells }, "median");
-  assert.equal((median.match(/<circle /g) ?? []).length, 3);
-  assert.equal((median.match(/stroke-width="2.5"/g) ?? []).length, 0);
+  assert.equal((median.match(/<circle /g) ?? []).length, 4);
+  assert.equal((median.match(/stroke-width="2.5"/g) ?? []).length, 2);
+  assert.equal((median.match(/stroke-dasharray="6 5"/g) ?? []).length, 1);
   const p95 = createScheduleGrid({ period, cells }, "p95");
-  assert.equal((p95.match(/<circle /g) ?? []).length, 2);
+  assert.equal((p95.match(/<circle /g) ?? []).length, 3);
+  assert.equal((p95.match(/stroke-dasharray="6 5"/g) ?? []).length, 1);
   assert.equal((p95.match(/>45<\/text>/g) ?? []).length, 6);
 });
