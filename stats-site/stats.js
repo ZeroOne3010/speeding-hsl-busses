@@ -8,7 +8,7 @@ const MIN_PASSINGS_FOR_P95 = 20;
 const SPEED_RANGE_MAXIMUM = 100;
 
 const query = new URLSearchParams(location.search);
-const selectedPeriodKind = query.get("period") === "month" ? "month" : "week";
+const selectedPeriodKind = ["month", "year"].includes(query.get("period")) ? query.get("period") : "week";
 const reportContainer = document.getElementById("report");
 const periodNavigation = document.getElementById("modes");
 const dateFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC" });
@@ -111,10 +111,11 @@ const renderPeriodNavigation = (year, isArchive) => {
       isArchive ? archivePath("month", year) : reportPath("month"),
       selectedPeriodKind === "month"
     ),
-    isArchive
-      ? createLink("Uusin jakso", reportPath(selectedPeriodKind))
-      : createLink("Kehitys ja arkisto", archivePath(selectedPeriodKind, year))
+    createLink("Vuodet", reportPath("year"), selectedPeriodKind === "year")
   );
+  if (selectedPeriodKind !== "year") periodNavigation.append(isArchive
+    ? createLink("Uusin jakso", reportPath(selectedPeriodKind))
+    : createLink("Kehitys ja arkisto", archivePath(selectedPeriodKind, year)));
 };
 
 const createSummaryRow = (title, detail) => {
@@ -931,7 +932,7 @@ const renderLineStats = (report, scaleMaximum) => {
   return section;
 };
 
-const renderSchedule = (period) => {
+const renderSchedule = (period, annualSnapshot = null) => {
   const section = createElement("section", undefined, "lines");
   section.append(
     createElement("h2", "Nopeus ja aikataulu"),
@@ -944,7 +945,7 @@ const renderSchedule = (period) => {
   const status = createElement("p", "Ladataan aikataulutilastoja…", "muted");
   section.append(status);
   const url = "/data/schedule-v1/" + period.kind + "/" + period.start + ".json";
-  fetchJson(url).then((snapshot) => {
+  (annualSnapshot ? Promise.resolve(annualSnapshot) : fetchJson(url)).then((snapshot) => {
     const metric = createSelect("schedule-metric", "Tunnusluku", [
       ["median", "Mediaani"],
       ["p95", "P95"]
@@ -959,7 +960,8 @@ const renderSchedule = (period) => {
     metric.select.addEventListener("change", render);
     const observer = new MutationObserver(render);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    status.replaceWith(metric.container, grid, createLink("Lataa aikataulutilastojen JSON", url));
+    status.replaceWith(metric.container, grid);
+    if (!annualSnapshot) section.append(createLink("Lataa aikataulutilastojen JSON", url));
     render();
   }).catch((error) => {
     status.textContent = error.message === "404" ? "Aikataulutilastoja ei ole vielä tallennettu." : "Aikataulutilastot eivät ole saatavilla.";
@@ -1018,6 +1020,50 @@ const renderReport = (report) => {
     download
   );
   download.classList.add("muted");
+};
+
+const renderYearReport = (report, index) => {
+  const { period, total } = report;
+  renderPeriodNavigation(Number(period.start.slice(0, 4)), false);
+  const navigation = createElement("nav");
+  navigation.setAttribute("aria-label", "Tilastovuosi");
+  for (const item of [...index].reverse()) {
+    navigation.append(createLink(item.period.start.slice(0, 4), reportPath("year", item.period.start), item.period.start === period.start));
+  }
+  const cards = createElement("section", undefined, "cards");
+  for (const [title, value] of [
+    ["Ohituksia", formatNumber(total.n)],
+    ["Mediaani", total.median === null ? "–" : formatNumber(total.median) + " km/h"],
+    ["P95", total.p95 === null ? "–" : formatNumber(total.p95) + " km/h"],
+    ["Yli 33 km/h", formatPercentage(total.over33, total.n)]
+  ]) {
+    const card = createElement("div", title, "card");
+    card.append(createElement("strong", value));
+    cards.append(card);
+  }
+  const overview = createElement("section", undefined, "lines");
+  overview.append(createElement("h2", "Nopeudet ja ohitukset kuukausittain"));
+  const grid = createElement("div", undefined, "schedule-grid-scroll");
+  grid.tabIndex = 0;
+  grid.setAttribute("aria-label", "Vuosikuvaajat, vieritettävissä sivusuunnassa");
+  const render = () => {
+    grid.innerHTML = createYearOverview(report, document.documentElement.dataset.theme === "dark", false);
+  };
+  new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  render();
+  overview.append(grid);
+  const download = createLink("Lataa JSON", "/data/year-v1/" + period.start + ".json");
+  download.download = "year-" + period.start + ".json";
+  reportContainer.replaceChildren(
+    createElement("h2", "Vuosi " + period.start.slice(0, 4)),
+    navigation,
+    cards,
+    createElement("p", formatCoverage(report) + (report.daysObserved < report.daysInPeriod ? " Aineisto saattaa olla puutteellinen." : ""), "muted"),
+    createElement("p", "33 km/h = 10 % yli rajoituksen. P95: 95 % ohituksista enintään tämä nopeus.", "muted"),
+    overview,
+    renderSchedule(period, report),
+    download
+  );
 };
 
 const createHistoricalTrend = (index, year) => {
@@ -1204,6 +1250,13 @@ const fetchJson = async (url) => {
 const loadPage = async () => {
   const year = query.get("year");
   const requestedStart = query.get("start");
+  if (selectedPeriodKind === "year") {
+    const index = await fetchJson("/data/year-v1/index.json");
+    const selected = requestedStart ? index.find(({ period }) => period.start === requestedStart) : index[index.length - 1];
+    if (selected) renderYearReport(await fetchJson(selected.url), index);
+    else reportContainer.replaceChildren(createElement("p", "Ei vielä tallennettuja vuositilastoja."));
+    return;
+  }
   if (requestedStart && /^\d{4}-\d{2}-\d{2}$/.test(requestedStart) && !year) {
     // Direct links only fetch the one frozen report, not the database index.
     renderReport(await fetchJson(snapshotPath(selectedPeriodKind, requestedStart)));

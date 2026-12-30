@@ -71,9 +71,11 @@ const firstObservationId = (db: Database.Database, busId: number, lastId: number
 export const readScheduleReports = async (
   dbPath: string,
   periods: StatsPeriod[],
-  now = Date.now()
+  now = Date.now(),
+  grouping: "period" | "month" = "period"
 ): Promise<ScheduleSnapshot[]> => {
   if (!periods.length) return [];
+  if (grouping === "month" && periods.some(({ kind }) => kind !== "month")) throw new Error("Monthly totals require monthly periods");
   const groups = periods.map(() => new Map<string, CellAccumulator>());
   const db = new Database(dbPath, { readonly: true, fileMustExist: true, timeout: 1000 });
   try {
@@ -132,7 +134,7 @@ export const readScheduleReports = async (
         const line = groupedLine(passing.line);
         const category = getScheduleCategory(peakOffset);
         for (const { index, day } of byDate.get(date) ?? []) {
-          const slot = periods[index].kind === "week" ? day * 6 + Math.floor(hour / 4) : day;
+          const slot = grouping === "month" ? 0 : periods[index].kind === "week" ? day * 6 + Math.floor(hour / 4) : day;
           const key = JSON.stringify([line, direction, category, slot]);
           let group = groups[index].get(key);
           if (!group) {

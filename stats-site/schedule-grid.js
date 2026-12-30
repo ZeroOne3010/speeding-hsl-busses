@@ -14,8 +14,9 @@ const createScheduleGrid = (snapshot, metric = "median", dark = false) => {
     ? { text: "#e6eff3", background: "#1b2a32", grid: "#49606a", limit: "#ffcd56" }
     : { text: "#142c39", background: "#fff", grid: "#d5e0e5", limit: "#aa8121" };
   const week = snapshot.period.kind === "week";
+  const year = snapshot.period.kind === "year";
   const days = Math.round((Date.parse(snapshot.period.end) - Date.parse(snapshot.period.start)) / 86400000);
-  const slotCount = week ? days * 6 : days;
+  const slotCount = year ? 12 : week ? days * 6 : days;
   const minimumCount = metric === "p95" ? 20 : 5;
   const cells = snapshot.cells.filter(
     (cell) => Number.isInteger(cell.n) && cell.n >= minimumCount && Number.isFinite(cell[metric])
@@ -33,6 +34,8 @@ const createScheduleGrid = (snapshot, metric = "median", dark = false) => {
   let periodLabel;
   if (week) {
     periodLabel = formatDate(date) + "–" + formatDate(new Date(Date.parse(snapshot.period.end) - 86400000));
+  } else if (year) {
+    periodLabel = "Vuosi " + snapshot.period.start.slice(0, 4);
   } else {
     const month = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC", month: "long", year: "numeric" }).format(date);
     periodLabel = month[0].toUpperCase() + month.slice(1);
@@ -87,17 +90,18 @@ const createScheduleGrid = (snapshot, metric = "median", dark = false) => {
     );
 
   text(width / 2, 35, "Puksun bussit · " + periodLabel, 27, "middle", "bold");
-  text(width / 2, 65, title + " (km/h) · " + (week ? "4 tunnin jaksot" : "päivittäin"), 19);
+  text(width / 2, 65, title + " (km/h) · " + (year ? "kuukausittain" : week ? "4 tunnin jaksot" : "päivittäin"), 19);
   const panelWidth = 505;
   const plotHeight = 178;
   const left = [102, 672];
   text(left[0] + panelWidth / 2, 105, "Etelään ↓", 23, "middle", "bold");
   text(left[1] + panelWidth / 2, 105, "Pohjoiseen ↑", 23, "middle", "bold");
-  const ticks = week
+  const ticks = year ? Array.from({ length: 12 }, (_, index) => index) : week
     ? Array.from({ length: 7 }, (_, index) => index * 6)
     : [0, 6, 13, 20, 27].filter((slot) => slot < slotCount);
   const tickLabel = (index) => (week ? ["ma", "ti", "ke", "to", "pe", "la", "su"][index / 6] : String(index + 1));
   const slotLabel = (slot) => {
+    if (year) return new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC", month: "long", year: "numeric" }).format(new Date(Date.UTC(date.getUTCFullYear(), slot, 1)));
     const day = new Date(date.getTime() + Math.floor(week ? slot / 6 : slot) * 86400000);
     return (
       formatDate(day) +

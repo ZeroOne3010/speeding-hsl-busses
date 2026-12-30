@@ -15,6 +15,7 @@ import {
 import { inferMissingDirections } from "./stats-directions";
 import { setImmediate } from "node:timers/promises";
 import { backfillScheduleSnapshots } from "./stats-schedule";
+import { backfillYearSnapshots } from "./stats-year";
 
 export type StatsSnapshot = StatsReport & { schemaVersion: 4; generatedAt: string };
 type SnapshotRow = { kind: PeriodKind; start_date: string; json: string };
@@ -221,7 +222,9 @@ export const startSnapshotJob = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_
       if (result.ready) {
         const scheduleCount = await backfillScheduleSnapshots(dbPath, result.periods, cacheDir, now);
         if (scheduleCount) console.log("Created " + scheduleCount + " schedule snapshots");
-        lastCompletedPeriods = completedPeriods;
+        const years = await backfillYearSnapshots(dbPath, result.periods, cacheDir, (start) => loadSnapshot(dbPath, "month", start, cacheDir), now);
+        if (years.generated) console.log("Created " + years.generated + " yearly snapshots");
+        if (years.ready) lastCompletedPeriods = completedPeriods;
       }
       if (result.generated) {
         console.log("Created " + result.generated + " statistics snapshots");
