@@ -174,3 +174,16 @@ test("SVG bridges sparse slots with dashed segments and never invents points", (
   assert.equal((p95.match(/stroke-dasharray="6 5"/g) ?? []).length, 1);
   assert.equal((p95.match(/>45<\/text>/g) ?? []).length, 6);
 });
+
+test("SVG always shows the 30 km/h reference when the shared axis expands to 15–50", () => {
+  const { createScheduleGrid } = require("./stats-site/schedule-grid.js");
+  const period = createPeriod("week", "2026-12-21");
+  const cells = [
+    { line: "61(N)", direction: "S", category: "on time", slot: 1, n: 20, median: 19, p95: 19 },
+    { line: "69", direction: "N", category: "late", slot: 1, n: 20, median: 49, p95: 49 }
+  ];
+  const svg = createScheduleGrid({ period, cells }, "median");
+  assert.equal((svg.match(/stroke="#aa8121" stroke-width="2"/g) ?? []).length, 6);
+  assert.equal((svg.match(/>15<\/text>/g) ?? []).length, 6);
+  assert.equal((svg.match(/>50<\/text>/g) ?? []).length, 6);
+});
