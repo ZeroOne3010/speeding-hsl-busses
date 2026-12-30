@@ -15,9 +15,11 @@ import { createPngChart } from "./graph";
 import { initializeBlueskySink } from "./sinks/bluesky";
 import { createConsoleDebugSink } from "./sinks/console-debug";
 import { createDiskSink } from "./sinks/disk";
-import { createSqliteSink } from "./sinks/sqlite";
+import { createPassingStore } from "./passing-store";
 import { ObservationSink, OutputSink } from "./sinks/types";
-import { startSnapshotJob } from "./stats-store";
+import { DEFAULT_STATS_CACHE_DIR, startSnapshotJob } from "./stats-store";
+import { publicDataDirectory, publishReportFiles } from "./stats-static";
+import { startCalendarJob } from "./stats-calendar";
 import { startStatsServer } from "./stats-server";
 import { startStatsPublisher } from "./stats-bluesky";
 
@@ -50,17 +52,26 @@ const user = process.env.BLUESKY_USERNAME;
 const password = process.env.BLUESKY_PASSWORD;
 const devImageOutputDir = process.env.DEV_IMAGE_OUTPUT_DIR;
 const sqliteDbPath = process.env.SQLITE_DB_PATH ?? "/data/hsl-bus-observations.db";
+const passingStore = createPassingStore({ dbPath: sqliteDbPath });
 const debugEnabled = process.env.DEBUG === 'true' || process.env.DEBUG === '1';
-const hasCredentials = Boolean(user && password);
 const statsPort = Number(process.env.STATS_HTTP_PORT);
 const statsServerEnabled = Number.isInteger(statsPort) && statsPort > 0 && statsPort <= 65535;
 const statsPublisherEnabled = process.env.STATS_POST_ENABLED === "true";
 
-if (statsServerEnabled || statsPublisherEnabled) {
-  startSnapshotJob(sqliteDbPath);
-}
+const publicDir = publicDataDirectory(sqliteDbPath);
 if (statsServerEnabled) {
-  startStatsServer(sqliteDbPath, statsPort, "0.0.0.0");
+  try {
+    publishReportFiles(sqliteDbPath, publicDir);
+  } catch (error) {
+    console.error("Initial statistics export failed", error);
+  }
+  startStatsServer(publicDir, statsPort, "0.0.0.0");
+  startCalendarJob(sqliteDbPath, publicDir);
+}
+if (statsServerEnabled || statsPublisherEnabled) {
+  startSnapshotJob(sqliteDbPath, DEFAULT_STATS_CACHE_DIR, statsServerEnabled
+    ? () => publishReportFiles(sqliteDbPath, publicDir)
+    : undefined);
 }
 if (statsPublisherEnabled) {
   const statsPublicUrl = process.env.STATS_PUBLIC_URL;
@@ -79,31 +90,36 @@ if (statsPublisherEnabled) {
   }
 }
 
+// Authentication is lazy and shared across concurrent finished passings.
+let blueskyLogin: Promise<Awaited<ReturnType<typeof initializeBlueskySink>> | null> | null = null;
+let nextBlueskyLogin = 0;
+const getBlueskySink = async () => {
+  if (!user || !password || Date.now() < nextBlueskyLogin) return null;
+  if (!blueskyLogin) {
+    blueskyLogin = initializeBlueskySink({ username: user, password }).catch((error) => {
+      console.error("Bluesky login failed:", error);
+      nextBlueskyLogin = Date.now() + 60 * 1000;
+      blueskyLogin = null;
+      return null;
+    });
+  }
+  return blueskyLogin;
+};
+
 const sinks: OutputSink[] = [];
 const observationSinks: ObservationSink[] = [];
 
-mqttClient.on("connect", async function () {
+mqttClient.on("connect", function () {
   sinks.length = 0;
   observationSinks.length = 0;
-  const isDevImageMode = !hasCredentials && Boolean(devImageOutputDir);
   console.log("Connected as", user || "dev-local-mode");
   if (debugEnabled) {
     observationSinks.push(createConsoleDebugSink());
   }
-  if (hasCredentials) {
-    const bskySink = await initializeBlueskySink({ username: user as string, password: password as string });
-    sinks.push(bskySink);
-  }
-
   if (devImageOutputDir) {
     sinks.push(createDiskSink({ outputDir: devImageOutputDir }));
   }
 
-  sinks.push(createSqliteSink({ dbPath: sqliteDbPath }));
-
-  if (sinks.length === 0) {
-    throw new Error("No output sinks configured. Check BLUESKY_USERNAME/BLUESKY_PASSWORD or DEV_IMAGE_OUTPUT_DIR.");
-  }
 
   /**
    * Handles the case when a vehicle has left the observed area.
@@ -135,8 +151,20 @@ mqttClient.on("connect", async function () {
     const time = date.toLocaleString('fi-FI', { timeZone: 'Europe/Helsinki', hour: '2-digit', minute: '2-digit' });
     const message = `Linja ${vehicleData.line} - lähtö ${vehicleData.startTime}. Eskolantietä ${dirDesc} kello ${time}. ${description}`;
     console.log("Reporting: ", message);
+    const busId = await passingStore.savePassing(vehicleData);
+    const linkPost = async (postId: string) => {
+      if (busId !== null) await passingStore.linkBlueskyPost(busId, postId);
+    };
     try {
       const chartBuffer: Buffer = await createPngChart(vehicleData);
+      const bskySink = await getBlueskySink();
+      if (bskySink) {
+        try {
+          await linkPost(await bskySink.publish({ message, chartBuffer, vehicleData }));
+        } catch (error) {
+          console.error("Error sending to Bluesky:", error);
+        }
+      }
       for (const sink of sinks) {
         try {
           await sink.handle({ message, chartBuffer, vehicleData });
@@ -146,6 +174,14 @@ mqttClient.on("connect", async function () {
       }
     } catch (error) {
       console.error("Error creating chart:", error);
+      const bskySink = await getBlueskySink();
+      if (bskySink) {
+        try {
+          await linkPost(await bskySink.publishChartFailure({ message, vehicleData }));
+        } catch (postError) {
+          console.error("Error in Bluesky chart failure recovery:", postError);
+        }
+      }
       for (const sink of sinks) {
         if (!sink.handleChartFailure) {
           continue;

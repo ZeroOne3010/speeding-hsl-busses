@@ -206,7 +206,7 @@ export const backfillSnapshots = async (
   }
 };
 
-export const startSnapshotJob = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_DIR): NodeJS.Timeout => {
+export const startSnapshotJob = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_DIR, onReady?: () => void): NodeJS.Timeout => {
   let lastCompletedPeriods = "";
   let running = false;
   const generateMissingSnapshots = async (): Promise<void> => {
@@ -224,7 +224,10 @@ export const startSnapshotJob = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_
         if (scheduleCount) console.log("Created " + scheduleCount + " schedule snapshots");
         const years = await backfillYearSnapshots(dbPath, result.periods, cacheDir, (start) => loadSnapshot(dbPath, "month", start, cacheDir), now);
         if (years.generated) console.log("Created " + years.generated + " yearly snapshots");
-        if (years.ready) lastCompletedPeriods = completedPeriods;
+        if (years.ready) {
+          onReady?.();
+          lastCompletedPeriods = completedPeriods;
+        }
       }
       if (result.generated) {
         console.log("Created " + result.generated + " statistics snapshots");

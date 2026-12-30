@@ -16,6 +16,7 @@ import {
   exportYearSnapshots
 } from "./stats-year";
 import { startStatsServer } from "./stats-server";
+import { publishReportFiles } from "./stats-static";
 import {
   createSummaryRecordKey,
   createSummaryChart,
@@ -64,7 +65,9 @@ test("yearly report uses frozen monthly histograms and exact month-level schedul
   };
   const nov = createPeriod("month", "2026-11-01");
   const dec = createPeriod("month", "2026-12-01");
-  const server = startStatsServer(dbPath, 0, "127.0.0.1", cache);
+  const publicDir = join(dir, "public");
+  publishReportFiles(dbPath, publicDir, cache);
+  const server = startStatsServer(publicDir, 0);
   try {
     await once(server, "listening");
     const addr = server.address();
@@ -102,6 +105,8 @@ test("yearly report uses frozen monthly histograms and exact month-level schedul
     );
     add(100, dec.from + 20);
     assert.equal((await backfillYearSnapshots(dbPath, [nov, dec], cache, loadMonth, after + 1000)).generated, 0);
+    assert.equal((await fetch(url + "2026-01-01.json")).status, 404);
+    publishReportFiles(dbPath, publicDir, cache);
     const response = await fetch(url + "2026-01-01.json");
     assert.match(response.headers.get("cache-control")!, /immutable/);
     assert.deepEqual(await response.json(), report);

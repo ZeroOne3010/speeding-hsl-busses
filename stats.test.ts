@@ -11,6 +11,7 @@ import { createPeriod, getLatestCompletedPeriod, readReport, readReports, getCom
 import { StatsSnapshot, backfillSnapshots, loadSnapshot, listSnapshots, exportSnapshots } from "./stats-store";
 import { getPublishablePeriods, createSummaryRecordKey, createSummaryText, publishReport } from "./stats-bluesky";
 import { startStatsServer } from "./stats-server";
+import { publishReportFiles } from "./stats-static";
 
 const createDatabaseFixture = () => {
   const tempDir = mkdtempSync(join(tmpdir(), "puksun-test-"));
@@ -369,7 +370,9 @@ test("exported JSON is preferred without opening SQLite, including after a raw D
 test("HTTP serves frozen JSON plus static client, and never generates on a request", async () => {
   const { dbPath, period, tempDir, cleanup } = createDatabaseFixture(),
     cache = join(tempDir, "cache");
-  const server = startStatsServer(dbPath, 0, "127.0.0.1", cache);
+  const publicDir = join(tempDir, "public");
+  publishReportFiles(dbPath, publicDir, cache);
+  const server = startStatsServer(publicDir, 0);
   try {
     await once(server, "listening");
     const addr = server.address();
@@ -393,6 +396,8 @@ test("HTTP serves frozen JSON plus static client, and never generates on a reque
     assert.match(await js.text(), /renderArchive/);
     assert.equal((await fetch(base + "/stats.css")).status, 200);
     await backfillSnapshots(dbPath, cache, Date.parse("2026-12-27T16:00:00Z"));
+    assert.equal((await fetch(jsonUrl)).status, 404);
+    publishReportFiles(dbPath, publicDir, cache);
     const snapshotResponse = await fetch(jsonUrl);
     assert.equal(snapshotResponse.status, 200);
     assert.match(snapshotResponse.headers.get("cache-control") ?? "", /immutable/);
