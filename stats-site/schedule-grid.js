@@ -23,6 +23,10 @@ const createScheduleGrid = (snapshot, metric = "median", dark = false) => {
   const minimum = Math.min(20, ...cells.map((cell) => Math.floor(cell[metric] / 5) * 5));
   const maximum = Math.max(40, ...cells.map((cell) => Math.ceil(cell[metric] / 5) * 5));
   const tickStep = maximum - minimum <= 30 ? 5 : 10;
+  const speedTicks = new Set([minimum, maximum]);
+  for (let speed = Math.ceil(minimum / tickStep) * tickStep; speed <= maximum; speed += tickStep) {
+    speedTicks.add(speed);
+  }
   const title = metric === "p95" ? "P95-huippunopeus" : "Huippunopeuden mediaani";
   const date = new Date(snapshot.period.start + "T00:00:00Z");
   const formatDate = (value) => new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC" }).format(value);
@@ -110,7 +114,7 @@ const createScheduleGrid = (snapshot, metric = "median", dark = false) => {
       const start = left[column];
       const x = (slot) => start + ((slot + 0.5) * panelWidth) / slotCount;
       const y = (speed) => top + ((maximum - speed) * plotHeight) / (maximum - minimum);
-      for (let speed = minimum; speed <= maximum; speed += tickStep) {
+      for (const speed of speedTicks) {
         line(
           start,
           y(speed),
