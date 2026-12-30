@@ -71,4 +71,4 @@ node dist/stats-preview.js /path/to/copy.db
 
 Open http://localhost:3000. Export JSON files with `node dist/stats-export.js /path/to/copy.db stats-cache/v4`. Bundled files in `stats-cache/v4/week/` and `stats-cache/v4/month/` take precedence over SQLite; schedule reports are in `stats-cache/v4/schedule-v1/`.
 
-On Fly.io, the site runs on port 3000. For new Bluesky summaries, set `STATS_PUBLIC_URL`, `STATS_POST_FROM` (first eligible end date, YYYY-MM-DD) and `STATS_POST_ENABLED=true`.
+On Fly.io, the site runs on port 3000. For weekly Bluesky summaries, set `STATS_PUBLIC_URL`, `STATS_POST_FROM` (first eligible end date, YYYY-MM-DD) and `STATS_POST_ENABLED=true`. Monthly summaries are optional (`STATS_POST_MONTHLY=true`).

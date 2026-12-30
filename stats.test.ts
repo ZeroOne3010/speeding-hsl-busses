@@ -209,13 +209,17 @@ test("first eligible end date prevents posting historical periods on initial ena
     [["week", "2026-12-28"]]
   );
   assert.deepEqual(
-    getPublishablePeriods(first, Date.parse("2026-12-31T22:15:00Z")).map((p) => [p.kind, p.end]),
+    getPublishablePeriods(first, Date.parse("2026-12-31T22:15:00Z"), true).map((p) => [p.kind, p.end]),
     [
       ["week", "2026-12-28"],
       ["month", "2027-01-01"]
     ]
   );
   assert.throws(() => getPublishablePeriods("2026-02-30"));
+  const firstWeekly = "2027-01-04";
+  assert.deepEqual(getPublishablePeriods(firstWeekly, Date.parse("2026-12-31T22:15:00Z")), []);
+  assert.deepEqual(getPublishablePeriods(firstWeekly, Date.parse("2027-01-03T22:15:00Z")).map((p) => [p.kind, p.end]), [["week", "2027-01-04"]]);
+  assert.deepEqual(getPublishablePeriods(firstWeekly, Date.parse("2027-02-01T10:00:00Z")).map((p) => p.kind), ["week"]);
 });
 
 test("stable valid TID per period, including week/month ending at same midnight", () => {
@@ -229,7 +233,7 @@ test("stable valid TID per period, including week/month ending at same midnight"
 
 type MockPostRecord = {
   text: string;
-  facets: Array<{ index: { byteStart: number; byteEnd: number }; features: Array<{ uri: string }> }>;
+  facets: Array<{ index: { byteStart: number; byteEnd: number }; features: Array<{ uri?: string; tag?: string }> }>;
   embed: { $type: string };
 };
 
@@ -283,6 +287,16 @@ test("publishing never duplicates a report on a fresh client and does not post e
     const { byteStart, byteEnd } = record.facets[0].index;
     assert.equal(Buffer.from(record.text).subarray(byteStart, byteEnd).toString(), record.facets[0].features[0].uri);
     assert.equal(record.embed.$type, "app.bsky.embed.images");
+
+    const week = createPeriod("week", "2026-11-02");
+    const weeklyReport = { ...report, period: week };
+    await publishReport(mock(), weeklyReport, { ...schedule, period: week }, "https://puksunbussit.example", chart);
+    const weeklyRecord = records.get(createSummaryRecordKey(week))!;
+    const hashtagFacet = weeklyRecord.facets.find((facet) => facet.features[0].tag === "PuksunBussit_viikkotilasto")!;
+    assert.ok(hashtagFacet);
+    assert.equal(Buffer.from(weeklyRecord.text).subarray(hashtagFacet.index.byteStart, hashtagFacet.index.byteEnd).toString(), "#PuksunBussit_viikkotilasto");
+    assert.ok(weeklyRecord.text.endsWith("#PuksunBussit_viikkotilasto"));
+    assert.ok(Array.from(weeklyRecord.text).length <= 300);
   } finally {
     cleanup();
   }

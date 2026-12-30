@@ -67,7 +67,7 @@ if (statsPublisherEnabled) {
   const statsPostFrom = process.env.STATS_POST_FROM;
   if (user && password && statsPublicUrl && statsPostFrom) {
     try {
-      startStatsPublisher(sqliteDbPath, user, password, statsPublicUrl, statsPostFrom);
+      startStatsPublisher(sqliteDbPath, user, password, statsPublicUrl, statsPostFrom, process.env.STATS_POST_MONTHLY === "true");
     } catch (error) {
       console.error("Stats publisher disabled: invalid STATS_POST_FROM", error);
     }
