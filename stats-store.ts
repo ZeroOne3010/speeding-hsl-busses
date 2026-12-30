@@ -5,6 +5,7 @@ import {
   PERIOD_KINDS,
   PeriodKind,
   StatsReport,
+  StatsPeriod,
   createPeriod,
   getCompletedPeriodsSince,
   getLatestCompletedPeriod,
@@ -13,6 +14,7 @@ import {
 } from "./stats";
 import { inferMissingDirections } from "./stats-directions";
 import { setImmediate } from "node:timers/promises";
+import { backfillScheduleSnapshots } from "./stats-schedule";
 
 export type StatsSnapshot = StatsReport & { schemaVersion: 4; generatedAt: string };
 type SnapshotRow = { kind: PeriodKind; start_date: string; json: string };
@@ -155,20 +157,20 @@ export const backfillSnapshots = async (
   dbPath: string,
   cacheDir = DEFAULT_STATS_CACHE_DIR,
   now = Date.now()
-): Promise<{ ready: boolean; generated: number }> => {
+): Promise<{ ready: boolean; generated: number; periods: StatsPeriod[] }> => {
   if (!existsSync(dbPath)) {
-    return { ready: false, generated: 0 };
+    return { ready: false, generated: 0, periods: [] };
   }
   const db = new Database(dbPath, { fileMustExist: true, timeout: 1000 });
   try {
     if (!tableExists(db, "buses")) {
-      return { ready: false, generated: 0 };
+      return { ready: false, generated: 0, periods: [] };
     }
     const firstPassing = db
       .prepare("SELECT MIN(first_observed_at) AS first FROM buses WHERE max_speed_kph > 0")
       .get() as { first: number | null };
     if (firstPassing.first === null) {
-      return { ready: false, generated: 0 };
+      return { ready: false, generated: 0, periods: [] };
     }
 
     db.exec(SNAPSHOT_SCHEMA);
@@ -187,11 +189,8 @@ export const backfillSnapshots = async (
     const insertSnapshot = db.prepare(
       "INSERT OR IGNORE INTO stats_snapshots_v4(kind, start_date, json) VALUES (?, ?, ?)"
     );
-    const missingPeriods = PERIOD_KINDS.flatMap((kind) =>
-      getCompletedPeriodsSince(kind, firstDate, now).filter(
-        (period) => !existingSnapshots.has(getSnapshotId(kind, period.start))
-      )
-    );
+    const periods = PERIOD_KINDS.flatMap((kind) => getCompletedPeriodsSince(kind, firstDate, now));
+    const missingPeriods = periods.filter((period) => !existingSnapshots.has(getSnapshotId(period.kind, period.start)));
     const inferredDirections = await inferMissingDirections(dbPath, missingPeriods);
     let generated = 0;
     for (const period of missingPeriods) {
@@ -200,7 +199,7 @@ export const backfillSnapshots = async (
       generated += insertSnapshot.run(period.kind, period.start, JSON.stringify(snapshot)).changes;
       await setImmediate();
     }
-    return { ready: true, generated };
+    return { ready: true, generated, periods };
   } finally {
     db.close();
   }
@@ -220,6 +219,8 @@ export const startSnapshotJob = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_
       }
       const result = await backfillSnapshots(dbPath, cacheDir, now);
       if (result.ready) {
+        const scheduleCount = await backfillScheduleSnapshots(dbPath, result.periods, cacheDir, now);
+        if (scheduleCount) console.log("Created " + scheduleCount + " schedule snapshots");
         lastCompletedPeriods = completedPeriods;
       }
       if (result.generated) {

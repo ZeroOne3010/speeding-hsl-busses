@@ -60,7 +60,7 @@ Relies on the following libraries:
 
 ## Statistics
 
-The bot stores one frozen JSON report per completed Helsinki-time week and month in `stats_snapshots_v4`. Missing historical reports are generated on startup. Reports contain peak-speed distributions by line, direction and time of day, and chronological hourly counts. Older passings without a stored direction use GPS latitude movement; uncertain directions remain unknown. Hours use the start of each passing. Historical passings with stored peaks over 100 km/h are excluded as measurement errors. The website renders these reports in the browser.
+The bot stores one frozen JSON report per completed Helsinki-time week and month in `stats_snapshots_v4`. Missing historical reports are generated on startup. Reports contain peak-speed distributions by line, direction and time of day, and chronological hourly counts. Older passings without a stored direction use GPS latitude movement; uncertain directions remain unknown. Hours use the start of each passing. Historical passings with stored peaks over 100 km/h are excluded as measurement errors. The website renders these reports in the browser. Schedule comparisons are frozen separately in `schedule_snapshots_v1`: each passing contributes its peak speed, grouped by the schedule offset at that peak, direction, line and four-hour (weekly) or daily (monthly) slot.
 
 Local preview (use a database copy):
 
@@ -69,6 +69,6 @@ npm run build
 node dist/stats-preview.js /path/to/copy.db
 ```
 
-Open http://localhost:3000. Export JSON files with `node dist/stats-export.js /path/to/copy.db stats-cache/v4`. Bundled files in `stats-cache/v4/week/` and `stats-cache/v4/month/` take precedence over SQLite.
+Open http://localhost:3000. Export JSON files with `node dist/stats-export.js /path/to/copy.db stats-cache/v4`. Bundled files in `stats-cache/v4/week/` and `stats-cache/v4/month/` take precedence over SQLite; schedule reports are in `stats-cache/v4/schedule-v1/`.
 
 On Fly.io, the site runs on port 3000. For new Bluesky summaries, set `STATS_PUBLIC_URL`, `STATS_POST_FROM` (first eligible end date, YYYY-MM-DD) and `STATS_POST_ENABLED=true`.

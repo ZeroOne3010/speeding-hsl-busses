@@ -457,3 +457,14 @@ summary {
 .chronology g {
   cursor: pointer;
 }
+
+.schedule-grid-scroll {
+  overflow-x: auto;
+  margin-top: 12px;
+}
+.schedule-grid-scroll svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-width: 720px;
+}
