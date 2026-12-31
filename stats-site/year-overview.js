@@ -9,7 +9,6 @@ const createYearOverview = (report, dark = false, includeHeader = true) => {
         background: "#1b2a32",
         grid: "#49606a",
         muted: "#a9bdc7",
-        red: "#fc8490",
         orange: "#ffc18b",
         blue: "#7bd1ff",
         green: "#85ce91",
@@ -20,7 +19,6 @@ const createYearOverview = (report, dark = false, includeHeader = true) => {
         background: "#fff",
         grid: "#d5e0e5",
         muted: "#506873",
-        red: "#b33442",
         orange: "#b65e13",
         blue: "#075b82",
         green: "#287d42",
@@ -224,14 +222,13 @@ const createYearOverview = (report, dark = false, includeHeader = true) => {
     });
     return y;
   };
-  const shares = report.months.flatMap((m) => (m && m.n >= 5 ? [percent(m.over33, m.n), percent(m.over30, m.n)] : []));
+  const shares = report.months.flatMap((m) => (m && m.n >= 5 ? [percent(m.over33, m.n)] : []));
   const shareMin = Math.min(70, Math.floor(Math.min(100, ...shares) / 10) * 10);
   const shareStep = shareMin < 50 ? 20 : 10;
   const shareTicks = [];
   for (let tick = shareMin; tick <= 100; tick += shareStep) shareTicks.push(tick);
   if (!shareTicks.includes(100)) shareTicks.push(100);
-  panel("Ylinopeuksien osuus", 255, 142, shareMin, 100, shareTicks, "%", [
-    { label: "Yli 30 km/h", color: theme.red, value: (m) => percent(m.over30, m.n) },
+  panel("Yli 33 km/h ajaneiden osuus", 255, 142, shareMin, 100, shareTicks, "%", [
     { label: "Yli 33 km/h", color: theme.orange, value: (m) => percent(m.over33, m.n) }
   ]);
   const speeds = report.months.flatMap((m) => (m ? [m.p25, m.median, m.p75, m.p95].filter(Number.isFinite) : []));

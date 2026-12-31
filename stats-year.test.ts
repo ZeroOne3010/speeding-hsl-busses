@@ -131,6 +131,8 @@ test("yearly report uses frozen monthly histograms and exact month-level schedul
     assert.equal((createScheduleGrid(report, "p95").match(/<circle /g) ?? []).length, 1);
     const { createYearOverview } = require("./stats-site/year-overview.js");
     assert.match(createYearOverview(report), /P95, km\/h/);
+    assert.doesNotMatch(createYearOverview(report), /Yli 30 km\/h/);
+    assert.match(createYearOverview(report), /Yli 33 km\/h ajaneiden osuus/);
     assert.match(createYearOverview(report), /P25–P75 \(50 %\)/);
     assert.equal((createYearOverview(report).match(/<polygon /g) ?? []).length, 1);
     const gap = { ...report, months: [...report.months] };

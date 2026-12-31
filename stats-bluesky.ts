@@ -159,7 +159,7 @@ export const publishYearReport = async (
 ): Promise<void> => {
   if (!report.total.n) return;
   await publishSummary(agent, report.period, createYearSummaryText(report, baseUrl), [
-    { render: () => renderOverview(report), alt: "Vuoden ohitusten määrä, mediaani, P95 ja yli 33 km/h ajaneiden osuus. Kuukausittaiset kuvaajat ylinopeuksien osuudesta, huippunopeuksista (mediaani, P25–P75, P95) ja ohitusten määrästä. Tarkat luvut tilastosivulla." },
+    { render: () => renderOverview(report), alt: "Vuoden ohitusten määrä, mediaani, P95 ja yli 33 km/h ajaneiden osuus. Kuukausittaiset kuvaajat yli 33 km/h ajaneiden osuudesta, huippunopeuksista (mediaani, P25–P75, P95) ja ohitusten määrästä. Tarkat luvut tilastosivulla." },
     { render: () => renderSchedule(report), alt: scheduleAltText("year") }
   ]);
 };
