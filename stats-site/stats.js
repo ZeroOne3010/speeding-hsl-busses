@@ -8,7 +8,10 @@ const MIN_PASSINGS_FOR_P95 = 20;
 const SPEED_RANGE_MAXIMUM = 100;
 
 const query = new URLSearchParams(location.search);
-const selectedPeriodKind = ["month", "year", "calendar", "day"].includes(query.get("period")) ? query.get("period") : "week";
+const requestedPeriod = query.get("period");
+const selectedPeriodKind = ["week", "month", "year", "calendar", "day"].includes(requestedPeriod)
+  ? requestedPeriod
+  : query.has("year") || query.has("start") ? "week" : "calendar";
 const reportContainer = document.getElementById("report");
 const periodNavigation = document.getElementById("modes");
 const dateFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC" });
@@ -103,20 +106,11 @@ const createLink = (text, url, current = false) => {
   return link;
 };
 
-const renderPeriodNavigation = (year, isArchive) => {
+const renderMainNavigation = (date, isArchive = false) => {
   periodNavigation.replaceChildren(
-    createLink("Viikot", isArchive ? archivePath("week", year) : reportPath("week"), selectedPeriodKind === "week"),
-    createLink(
-      "Kuukaudet",
-      isArchive ? archivePath("month", year) : reportPath("month"),
-      selectedPeriodKind === "month"
-    ),
-    createLink("Vuodet", reportPath("year"), selectedPeriodKind === "year"),
-    createLink("Kalenteri", reportPath("calendar"), selectedPeriodKind === "calendar" || selectedPeriodKind === "day")
+    createLink("Kalenteri", calendarPath(firstOfMonth(date)), !isArchive),
+    createLink("Kehitys ja arkisto", archivePath(selectedPeriodKind === "month" ? "month" : "week", Number(date.slice(0, 4))), isArchive)
   );
-  if (selectedPeriodKind === "week" || selectedPeriodKind === "month") periodNavigation.append(isArchive
-    ? createLink("Uusin jakso", reportPath(selectedPeriodKind))
-    : createLink("Kehitys ja arkisto", archivePath(selectedPeriodKind, year)));
 };
 
 const createSummaryRow = (title, detail) => {
@@ -972,7 +966,7 @@ const renderSchedule = (period, annualSnapshot = null) => {
 
 const renderReport = (report) => {
   const { period, total } = report;
-  renderPeriodNavigation(Number(period.start.slice(0, 4)), false);
+  renderMainNavigation(period.start);
   const navigation = createElement("nav");
   navigation.setAttribute("aria-label", "Ajanjakso");
   navigation.append(
@@ -1025,7 +1019,7 @@ const renderReport = (report) => {
 
 const renderYearReport = (report, index) => {
   const { period, total } = report;
-  renderPeriodNavigation(Number(period.start.slice(0, 4)), false);
+  renderMainNavigation(period.start);
   const navigation = createElement("nav");
   navigation.setAttribute("aria-label", "Tilastovuosi");
   for (const item of [...index].reverse()) {
@@ -1193,7 +1187,13 @@ const createHistoricalTrend = (index, year) => {
 };
 
 const renderArchive = (index, year) => {
-  renderPeriodNavigation(year, true);
+  renderMainNavigation(year === currentYear ? currentDate : year + "-12-01", true);
+  const periodLinks = createElement("nav");
+  periodLinks.setAttribute("aria-label", "Arkiston ajanjakso");
+  periodLinks.append(
+    createLink("Viikkotilastot", archivePath("week", year), selectedPeriodKind === "week"),
+    createLink("Kuukausitilastot", archivePath("month", year), selectedPeriodKind === "month")
+  );
   const navigation = createElement("nav");
   navigation.setAttribute("aria-label", "Vuosi");
   const years = index.flatMap((report) => [
@@ -1235,6 +1235,7 @@ const renderArchive = (index, year) => {
     createElement("h2", "Kehitys ja arkisto · " + year),
     navigation,
     createHistoricalTrend(index, year),
+    periodLinks,
     createElement("h2", selectedPeriodKind === "week" ? "Viikkotilastot" : "Kuukausitilastot"),
     section
   );
@@ -1282,13 +1283,13 @@ const loadPage = async () => {
   }
 };
 
-renderPeriodNavigation(currentYear, false);
+renderMainNavigation(currentDate);
 loadPage().catch((error) => {
   reportContainer.replaceChildren(
     createElement(
       "p",
       error.message === "404" ? "Tilastoa ei ole tallennettu." : "Tilastot eivät ole juuri nyt saatavilla."
     ),
-    createLink("Selaa arkistoa", selectedPeriodKind === "calendar" || selectedPeriodKind === "day" ? reportPath("calendar") : archivePath(selectedPeriodKind, currentYear))
+    createLink("Avaa kalenteri", calendarPath())
   );
 });

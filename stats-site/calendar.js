@@ -36,7 +36,7 @@ const reportLinks = (date, reports, years) => {
 };
 
 const renderCalendar = (month, index, reports, years, data) => {
-  renderPeriodNavigation(Number(month.slice(0, 4)), false);
+  renderMainNavigation(month);
   const nav = createElement("nav", undefined, "calendar-navigation");
   nav.setAttribute("aria-label", "Kalenterikuukausi");
   if (month > index.months[0]) nav.append(createLink("← Edellinen", calendarPath(shiftMonth(month, -1))));
@@ -85,13 +85,6 @@ const renderCalendar = (month, index, reports, years, data) => {
         cell.className = "calendar-day";
         cell.append(createElement("strong", String(Number(date.slice(-2)))));
         cell.append(createElement("small", formatNumber(day.n || day.posted), day.n ? "" : "posts-only"));
-        if (day.n) {
-          const bar = createElement("span", undefined, "calendar-speed");
-          const fill = createElement("i");
-          fill.style.width = percentage(day.over33, day.n) + "%";
-          bar.append(fill);
-          cell.append(bar);
-        }
         cell.title =
           formatDate(date) +
           " · " +
@@ -107,13 +100,13 @@ const renderCalendar = (month, index, reports, years, data) => {
   section.append(
     createElement(
       "p",
-      "Valitse päivä nähdäksesi bussit ja Bluesky-julkaisut. Viikkonumero avaa viikkotilaston.",
+      "Valitse päivä nähdäksesi bussit ja Bluesky-julkaisut. Viikkonumero avaa viikkotilaston, kuukauden nimi kuukausitilaston, jos tilasto on valmis.",
       "muted"
     ),
     grid,
     createElement(
       "p",
-      "Päivän pienempi luku: ohituksia, tai Bluesky-julkaisuja (sininen), jos mittauksia ei ole tallennettu. Punainen palkki: osuus yli 33 km/h.",
+      "Päivän pienempi luku: ohituksia, tai Bluesky-julkaisuja (sininen), jos mittauksia ei ole tallennettu.",
       "muted"
     )
   );
@@ -124,11 +117,10 @@ const renderCalendar = (month, index, reports, years, data) => {
 };
 
 const renderDayArchive = (day, index, reports, years) => {
-  renderPeriodNavigation(Number(day.date.slice(0, 4)), false);
+  renderMainNavigation(day.date);
   const nav = createElement("nav");
   nav.setAttribute("aria-label", "Päivä");
   if (day.date > index.first) nav.append(createLink("← Edellinen", dayPath(addDays(day.date, -1))));
-  nav.append(createLink("Kalenteri", calendarPath(firstOfMonth(day.date))));
   if (day.date < index.last) nav.append(createLink("Seuraava →", dayPath(addDays(day.date, 1))));
   const valid = day.passings.filter((row) => row[3] > 0 && row[3] <= SPEED_RANGE_MAXIMUM);
   const rows = [
