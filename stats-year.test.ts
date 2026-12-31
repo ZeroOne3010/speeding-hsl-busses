@@ -73,7 +73,7 @@ test("yearly report uses frozen monthly histograms and exact month-level schedul
     const addr = server.address();
     assert.ok(addr && typeof addr === "object");
     const url = "http://127.0.0.1:" + addr.port + "/data/year-v1/";
-    for (let i = 0; i < 5; i++) add(30, nov.from + i * 86400);
+    for (let i = 0; i < 5; i++) add(28 + i * 2, nov.from + i * 86400);
     for (let i = 0; i < 20; i++) add(40, dec.from + i * 86400);
     add(101, dec.from + 100);
     const frozenReports = new Map([nov, dec].map((p) => [p.start, readReport(dbPath, p)]));
@@ -86,20 +86,24 @@ test("yearly report uses frozen monthly histograms and exact month-level schedul
     assert.equal((await backfillYearSnapshots(dbPath, [nov, dec], cache, loadMonth, after)).generated, 1);
     const report = loadYearSnapshot(dbPath, "2026-01-01", cache)!;
     assert.equal(report.total.n, 25);
-    assert.equal(report.total.median, 40); // not the average of monthly medians (35)
+    assert.equal(report.total.median, 40); // not the average of monthly medians (36)
+    assert.equal(report.total.p25, 40);
+    assert.equal(report.total.p75, 40);
     assert.equal(report.total.p95, 40);
-    assert.equal(report.total.over33, 20);
+    assert.equal(report.total.over33, 22);
     assert.equal(report.daysObserved, 25);
     assert.equal(report.daysInPeriod, 365);
     assert.equal(report.excludedOutliers, 1);
     assert.equal(report.months[0], null);
     assert.equal(report.months[10]?.n, 5);
+    assert.equal(report.months[10]?.p25, 30);
+    assert.equal(report.months[10]?.p75, 34);
     assert.equal(report.months[10]?.p95, null);
     assert.equal(report.months[11]?.p95, 40);
     assert.deepEqual(
       report.cells.map(({ slot, n, median }) => [slot, n, median]),
       [
-        [10, 5, 30],
+        [10, 5, 32],
         [11, 20, 40]
       ]
     );
@@ -127,6 +131,12 @@ test("yearly report uses frozen monthly histograms and exact month-level schedul
     assert.equal((createScheduleGrid(report, "p95").match(/<circle /g) ?? []).length, 1);
     const { createYearOverview } = require("./stats-site/year-overview.js");
     assert.match(createYearOverview(report), /P95, km\/h/);
+    assert.match(createYearOverview(report), /P25–P75 \(50 %\)/);
+    assert.equal((createYearOverview(report).match(/<polygon /g) ?? []).length, 1);
+    const gap = { ...report, months: [...report.months] };
+    gap.months[9] = gap.months[11];
+    gap.months[10] = null;
+    assert.equal((createYearOverview(gap).match(/<polygon /g) ?? []).length, 0);
     assert.match(createYearOverview(report, true, false), /viewBox="0 210 1200 690"/);
 
     let uploads = 0;

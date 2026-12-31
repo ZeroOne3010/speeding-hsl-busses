@@ -116,7 +116,7 @@ const createYearOverview = (report, dark = false, includeHeader = true) => {
     right = 1165;
   const step = (right - left) / 12;
   const x = (slot) => left + (slot + 0.5) * step;
-  const panel = (title, yTop, plotHeight, minimum, maximum, ticks, unit, series) => {
+  const panel = (title, yTop, plotHeight, minimum, maximum, ticks, unit, series, range = null) => {
     text(left, yTop - 14, title, 23, "start", theme.text, "bold");
     const y = (value) => yTop + (plotHeight * (maximum - value)) / (maximum - minimum);
     for (const tick of ticks) {
@@ -132,6 +132,55 @@ const createYearOverview = (report, dark = false, includeHeader = true) => {
       text(left - 8, y(tick) + 5, format(tick) + (unit === "%" ? " %" : ""), 15, "end", theme.muted);
     }
     labels.forEach((label, slot) => text(x(slot), yTop + plotHeight + 20, label, 15, "middle", theme.muted));
+    if (
+      range &&
+      report.months.some((month) => month && Number.isFinite(range.low(month)) && Number.isFinite(range.high(month)))
+    ) {
+      const legendX = right - (series.length + 1) * 200;
+      svg.push(
+        '<rect x="' +
+          legendX +
+          '" y="' +
+          (yTop - 30) +
+          '" width="28" height="14" fill="' +
+          range.color +
+          '" opacity="0.22"/>'
+      );
+      text(legendX + 34, yTop - 17, range.label, 16);
+      let points = [];
+      const drawBand = () => {
+        if (!points.length) return;
+        const upper = points.map(({ slot, high }) => x(slot) + "," + y(high));
+        const lower = [...points].reverse().map(({ slot, low }) => x(slot) + "," + y(low));
+        if (points.length === 1) {
+          const { slot, low, high } = points[0];
+          svg.push(
+            '<rect x="' +
+              (x(slot) - 4) +
+              '" y="' +
+              y(high) +
+              '" width="8" height="' +
+              (y(low) - y(high)) +
+              '" fill="' +
+              range.color +
+              '" opacity="0.22"/>'
+          );
+        } else {
+          svg.push(
+            '<polygon points="' + [...upper, ...lower].join(" ") + '" fill="' + range.color + '" opacity="0.22"/>'
+          );
+        }
+        points = [];
+      };
+      report.months.forEach((month, slot) => {
+        if (!month || month.n < 5 || !Number.isFinite(range.low(month)) || !Number.isFinite(range.high(month))) {
+          drawBand();
+        } else {
+          points.push({ slot, low: range.low(month), high: range.high(month) });
+        }
+      });
+      drawBand();
+    }
     series.forEach(({ label, color, value }, i) => {
       const legendX = right - (series.length - i) * 200;
       line(legendX, yTop - 23, legendX + 28, yTop - 23, color, 3);
@@ -185,17 +234,27 @@ const createYearOverview = (report, dark = false, includeHeader = true) => {
     { label: "Yli 30 km/h", color: theme.red, value: (m) => percent(m.over30, m.n) },
     { label: "Yli 33 km/h", color: theme.orange, value: (m) => percent(m.over33, m.n) }
   ]);
-  const speeds = report.months.flatMap((m) => (m ? [m.median, m.p95].filter((v) => v !== null) : []));
+  const speeds = report.months.flatMap((m) => (m ? [m.p25, m.median, m.p75, m.p95].filter(Number.isFinite) : []));
   const speedMin = Math.min(25, Math.floor(Math.min(25, ...speeds) / 5) * 5);
   const speedMax = Math.max(50, Math.ceil(Math.max(50, ...speeds) / 5) * 5);
   const speedStep = speedMax - speedMin > 50 ? 10 : 5;
   const speedTicks = new Set([speedMin, 30, speedMax]);
   for (let tick = Math.ceil(speedMin / speedStep) * speedStep; tick <= speedMax; tick += speedStep)
     speedTicks.add(tick);
-  panel("Huippunopeudet (km/h)", 485, 142, speedMin, speedMax, speedTicks, "km/h", [
-    { label: "Mediaani", color: theme.blue, value: (m) => m.median },
-    { label: "P95", color: theme.green, value: (m) => m.p95 }
-  ]);
+  panel(
+    "Huippunopeudet (km/h)",
+    485,
+    142,
+    speedMin,
+    speedMax,
+    speedTicks,
+    "km/h",
+    [
+      { label: "Mediaani", color: theme.blue, value: (m) => m.median },
+      { label: "P95", color: theme.green, value: (m) => m.p95 }
+    ],
+    { label: "P25–P75 (50 %)", color: theme.blue, low: (m) => m.p25, high: (m) => m.p75 }
+  );
   const countMax = Math.max(1, ...report.months.map((month) => (month ? month.n : 0)));
   const countStep = Math.max(1, 2 * Math.pow(10, Math.floor(Math.log10(countMax / 4))));
   const countAxis = Math.ceil(countMax / countStep) * countStep;
