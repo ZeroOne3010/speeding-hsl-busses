@@ -37,7 +37,7 @@ const reportLinks = (date, reports, years) => {
 
 const renderCalendar = (month, index, reports, years, data) => {
   renderPeriodNavigation(Number(month.slice(0, 4)), false);
-  const nav = createElement("nav");
+  const nav = createElement("nav", undefined, "calendar-navigation");
   nav.setAttribute("aria-label", "Kalenterikuukausi");
   if (month > index.months[0]) nav.append(createLink("← Edellinen", calendarPath(shiftMonth(month, -1))));
   nav.append(createLink("Uusin", calendarPath(index.months[index.months.length - 1])));
