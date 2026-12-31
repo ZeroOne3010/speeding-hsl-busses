@@ -107,6 +107,9 @@ nav {
   align-items: center;
   margin: 14px 0;
 }
+#modes:empty {
+  display: none;
+}
 nav a,
 nav span {
   padding: 9px 13px;
@@ -481,6 +484,17 @@ summary {
   border-radius: 8px;
   min-height: 44px;
   margin-bottom: 0;
+}
+
+.calendar-trends {
+  margin-top: 16px;
+}
+.calendar-trend h3 {
+  margin-bottom: 4px;
+}
+.trend-week:focus-visible circle, .trend-week:hover circle {
+  stroke-width: 3;
+  r: 5;
 }
 
 .calendar-grid {

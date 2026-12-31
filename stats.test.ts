@@ -7,8 +7,8 @@ import { once } from "node:events";
 import Database from "better-sqlite3";
 import { BskyAgent } from "@atproto/api";
 import { inferMissingDirections, directionFromMovement } from "./stats-directions";
-import { createPeriod, getLatestCompletedPeriod, readReport, readReports, getCompletedPeriodsSince } from "./stats";
-import { StatsSnapshot, backfillSnapshots, loadSnapshot, listSnapshots, exportSnapshots } from "./stats-store";
+import { createPeriod, getLatestCompletedPeriod, readReport, readReports, getCompletedPeriodsSince, histogramQuantile } from "./stats";
+import { StatsSnapshot, backfillSnapshots, loadSnapshot, listSnapshots, listSnapshotIndex, exportSnapshots } from "./stats-store";
 import { getPublishablePeriods, createSummaryRecordKey, createSummaryText, publishReport } from "./stats-bluesky";
 import { startStatsServer } from "./stats-server";
 import { publishReportFiles } from "./stats-static";
@@ -367,6 +367,25 @@ test("exported JSON is preferred without opening SQLite, including after a raw D
   }
 });
 
+test("snapshot index publishes weighted P95 without including speed histograms", async () => {
+  const { dbPath, period, tempDir, cleanup } = createDatabaseFixture();
+  const cache = join(tempDir, "cache");
+  try {
+    const db = new Database(dbPath);
+    const insert = db.prepare("INSERT INTO buses(line,max_speed_kph,first_observed_at) VALUES (?,?,?)");
+    for (let i = 0; i < 20; i++) insert.run("69", 31 + i, period.from + 60 + i);
+    db.close();
+    await backfillSnapshots(dbPath, cache, Date.parse("2026-12-27T16:00:00Z"));
+    const report = loadSnapshot(dbPath, "month", period.start, cache)!;
+    const summary = listSnapshotIndex(dbPath, cache).find(({ period: p }) => p.kind === "month" && p.start === period.start)!;
+    assert.equal(summary.total.p95, histogramQuantile(report.total.peakSpeeds, report.total.n, 0.95));
+    assert.equal(histogramQuantile([[30, 19], [50, 1]], 20, 0.95), 31);
+    assert.equal("peakSpeeds" in summary.total, false);
+  } finally {
+    cleanup();
+  }
+});
+
 test("HTTP serves frozen JSON plus static client, and never generates on a request", async () => {
   const { dbPath, period, tempDir, cleanup } = createDatabaseFixture(),
     cache = join(tempDir, "cache");
@@ -393,7 +412,7 @@ test("HTTP serves frozen JSON plus static client, and never generates on a reque
     assert.match(await themeScript.text(), /localStorage/);
     const js = await fetch(base + "/stats.js");
     assert.equal(js.status, 200);
-    assert.match(await js.text(), /renderArchive/);
+    assert.match(await js.text(), /loadCalendarPage/);
     assert.equal((await fetch(base + "/stats.css")).status, 200);
     await backfillSnapshots(dbPath, cache, Date.parse("2026-12-27T16:00:00Z"));
     assert.equal((await fetch(jsonUrl)).status, 404);
@@ -406,11 +425,12 @@ test("HTTP serves frozen JSON plus static client, and never generates on a reque
     assert.equal(snapshot.lines.find((line) => line.line === "<escaped>")?.n, 1);
     const index = (await (await fetch(base + "/data/v4/index.json")).json()) as Array<{
       url: string;
-      total: Omit<StatsSnapshot["total"], "peakSpeeds"> & { peakSpeeds?: never };
+      total: Omit<StatsSnapshot["total"], "peakSpeeds"> & { p95: number | null; peakSpeeds?: never };
     }>;
     const monthly = index.find((r) => r.url === "/data/v4/month/2026-11-01.json");
     assert.equal(monthly?.total.n, 5);
     assert.equal(monthly?.total.peakSpeeds, undefined);
+    assert.equal(monthly?.total.p95, null);
     assert.equal(
       snapshot.hourly.reduce((total, hour) => total + hour.n, 0),
       5

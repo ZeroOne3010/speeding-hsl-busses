@@ -36,7 +36,6 @@ const getLocalDate = (timestampMs) => {
   return ["year", "month", "day"].map((type) => parts.find((part) => part.type === type).value).join("-");
 };
 
-const currentYear = Number(getLocalDate(Date.now()).slice(0, 4));
 const currentDate = getLocalDate(Date.now() - REPORT_GRACE_MS);
 const parseDate = (dateString) => new Date(dateString + "T00:00:00Z");
 const toDateString = (date) => date.toISOString().slice(0, 10);
@@ -73,8 +72,9 @@ const formatPeriodLabel = (period) => {
 const formatNumber = (value) => numberFormat.format(value);
 const percentage = (passingCount, total) => (total ? (100 * passingCount) / total : 0);
 const formatPercentage = (passingCount, total) => (total ? formatNumber(percentage(passingCount, total)) + " %" : "–");
-const reportPath = (kind, startDate) => "/?period=" + kind + (startDate ? "&start=" + startDate : "");
-const archivePath = (kind, year) => "/?period=" + kind + "&year=" + year;
+const reportPath = (kind, startDate, calendarMonth) =>
+  "/?period=" + kind + (startDate ? "&start=" + startDate : "") + (calendarMonth ? "&calendar=" + calendarMonth : "");
+const returnMonth = /^\d{4}-(0[1-9]|1[0-2])-01$/.test(query.get("calendar")) ? query.get("calendar") : undefined;
 const snapshotPath = (kind, startDate) => "/data/v4/" + kind + "/" + startDate + ".json";
 const formatCoverage = (report) =>
   "Mittauksia " +
@@ -106,11 +106,8 @@ const createLink = (text, url, current = false) => {
   return link;
 };
 
-const renderMainNavigation = (date, isArchive = false) => {
-  periodNavigation.replaceChildren(
-    createLink("Kalenteri", calendarPath(firstOfMonth(date)), !isArchive),
-    createLink("Kehitys ja arkisto", archivePath(selectedPeriodKind === "month" ? "month" : "week", Number(date.slice(0, 4))), isArchive)
-  );
+const renderCalendarReturn = (date) => {
+  periodNavigation.replaceChildren(createLink("← Kalenteri", calendarPath(returnMonth || firstOfMonth(date))));
 };
 
 const createSummaryRow = (title, detail) => {
@@ -966,15 +963,15 @@ const renderSchedule = (period, annualSnapshot = null) => {
 
 const renderReport = (report) => {
   const { period, total } = report;
-  renderMainNavigation(period.start);
+  renderCalendarReturn(period.start);
   const navigation = createElement("nav");
   navigation.setAttribute("aria-label", "Ajanjakso");
   navigation.append(
-    createLink("← Edellinen", reportPath(selectedPeriodKind, shiftPeriodStart(period.start, -1))),
-    createLink("Uusin jakso", reportPath(selectedPeriodKind))
+    createLink("← Edellinen", reportPath(selectedPeriodKind, shiftPeriodStart(period.start, -1), returnMonth)),
+    createLink("Uusin jakso", reportPath(selectedPeriodKind, undefined, returnMonth))
   );
   if (shiftPeriodStart(period.end, 1) <= currentDate) {
-    navigation.append(createLink("Seuraava →", reportPath(selectedPeriodKind, period.end)));
+    navigation.append(createLink("Seuraava →", reportPath(selectedPeriodKind, period.end, returnMonth)));
   }
   const download = createLink("Lataa JSON", snapshotPath(period.kind, period.start));
   download.download = period.kind + "-" + period.start + ".json";
@@ -1019,11 +1016,11 @@ const renderReport = (report) => {
 
 const renderYearReport = (report, index) => {
   const { period, total } = report;
-  renderMainNavigation(period.start);
+  renderCalendarReturn(period.start);
   const navigation = createElement("nav");
   navigation.setAttribute("aria-label", "Tilastovuosi");
   for (const item of [...index].reverse()) {
-    navigation.append(createLink(item.period.start.slice(0, 4), reportPath("year", item.period.start), item.period.start === period.start));
+    navigation.append(createLink(item.period.start.slice(0, 4), reportPath("year", item.period.start, returnMonth), item.period.start === period.start));
   }
   const cards = createElement("section", undefined, "cards");
   for (const [title, value] of [
@@ -1061,186 +1058,6 @@ const renderYearReport = (report, index) => {
   );
 };
 
-const createHistoricalTrend = (index, year) => {
-  const section = createElement("section", undefined, "lines");
-  section.append(
-    createElement("h2", "Ylinopeuksien osuus viikoittain"),
-    createElement(
-      "p",
-      "Osuus tallennetuista ohituksista. Ontto piste = vajaa mittausviikko; puuttuva tai alle viiden ohituksen viikko jätetään tyhjäksi.",
-      "muted"
-    )
-  );
-  const firstDate = year + "-01-01";
-  const endDate = year + 1 + "-01-01";
-  const firstMonday = addDays(firstDate, -((parseDate(firstDate).getUTCDay() + 6) % 7));
-  const weeks = new Map(
-    index.filter(({ period }) => period.kind === "week").map((report) => [report.period.start, report])
-  );
-  const reports = [];
-  for (let start = firstMonday; start < endDate; start = addDays(start, 7)) {
-    reports.push(weeks.get(start));
-  }
-
-  if (!reports.some((report) => report?.total.n >= MIN_PASSINGS_TO_DISPLAY)) {
-    section.append(createElement("p", "Ei riittävästi viikkotilastoja."));
-    return section;
-  }
-
-  const width = 560,
-    height = 275;
-  const left = 44,
-    right = 18,
-    top = 18,
-    bottom = 40;
-  const baseline = height - bottom;
-  const x = (week) => left + (week * (width - left - right)) / (reports.length - 1);
-  const y = (share) => baseline - (share * (baseline - top)) / 100;
-  const chart = createSvgElement("svg", {
-    viewBox: "0 0 " + width + " " + height,
-    role: "img",
-    "aria-label": "Viikoittaiset osuudet yli 30 ja yli 33 km/h, " + year,
-    class: "speed-chart"
-  });
-  for (let share = 0; share <= 100; share += 20) {
-    chart.append(
-      createSvgElement("line", { x1: left, y1: y(share), x2: width - right, y2: y(share), class: "chart-grid" }),
-      createSvgElement("text", { x: left - 6, y: y(share) + 5, "text-anchor": "end" }, share)
-    );
-  }
-  chart.append(createSvgElement("text", { x: left + 4, y: 13 }, "%"));
-  const monthLabels = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC", month: "short" });
-  for (let month = 0; month < 12; month += 2) {
-    const date = new Date(Date.UTC(year, month, 1));
-    const week = (date - parseDate(firstMonday)) / (7 * 86400000);
-    chart.append(
-      createSvgElement("text", { x: x(week), y: height - 13, "text-anchor": "middle" }, monthLabels.format(date))
-    );
-  }
-
-  const detail = createElement("p", "Valitse viikko kaaviosta nähdäksesi luvut.", "muted chart-detail");
-  detail.setAttribute("aria-live", "polite");
-  const legend = createElement("div", undefined, "chart-legend");
-  for (const [metric, label, color, className] of [
-    ["over30", "Yli 30 km/h", "var(--chart-north)", "chart-median"],
-    ["over33", "Yli 33 km/h", "var(--chart-limit)", "chart-p95"]
-  ]) {
-    legend.append(createLineLegendItem(label, color, className));
-    let path = "";
-    let previousWeek = -2;
-    const points = [];
-    reports.forEach((report, week) => {
-      if (!report || report.total.n < MIN_PASSINGS_TO_DISPLAY) return;
-      const share = percentage(report.total[metric], report.total.n);
-      path += (week === previousWeek + 1 ? " L " : " M ") + x(week) + " " + y(share);
-      previousWeek = week;
-      points.push(
-        createSvgElement("circle", {
-          cx: x(week),
-          cy: y(share),
-          r: 3.5,
-          fill: report.daysObserved < report.daysInPeriod ? "var(--surface)" : color,
-          stroke: color,
-          "stroke-width": 1.5
-        })
-      );
-    });
-    chart.append(createSvgElement("path", { d: path, class: className, stroke: color, fill: "none" }), ...points);
-  }
-  // The full week column is tappable, not just its small dots.
-  const halfWeek = (x(1) - x(0)) / 2;
-  reports.forEach((report, week) => {
-    if (!report || report.total.n < MIN_PASSINGS_TO_DISPLAY) return;
-    const description =
-      formatPeriodLabel(report.period) +
-      " · " +
-      formatNumber(report.total.n) +
-      " ohitusta · yli 30: " +
-      formatPercentage(report.total.over30, report.total.n) +
-      " · yli 33: " +
-      formatPercentage(report.total.over33, report.total.n) +
-      " · " +
-      formatCoverage(report);
-    const startX = Math.max(left, x(week) - halfWeek);
-    const endX = Math.min(width - right, x(week) + halfWeek);
-    const hit = createSvgElement("rect", {
-      x: startX,
-      y: top,
-      width: endX - startX,
-      height: baseline - top,
-      fill: "transparent",
-      class: "trend-week"
-    });
-    hit.append(createSvgElement("title", {}, description));
-    hit.addEventListener("click", () => {
-      detail.textContent = description;
-    });
-    chart.append(hit);
-  });
-  section.append(
-    legend,
-    chart,
-    detail,
-    createElement("p", "33 km/h = 10 % yli rajoituksen.", "muted")
-  );
-  return section;
-};
-
-const renderArchive = (index, year) => {
-  renderMainNavigation(year === currentYear ? currentDate : year + "-12-01", true);
-  const periodLinks = createElement("nav");
-  periodLinks.setAttribute("aria-label", "Arkiston ajanjakso");
-  periodLinks.append(
-    createLink("Viikkotilastot", archivePath("week", year), selectedPeriodKind === "week"),
-    createLink("Kuukausitilastot", archivePath("month", year), selectedPeriodKind === "month")
-  );
-  const navigation = createElement("nav");
-  navigation.setAttribute("aria-label", "Vuosi");
-  const years = index.flatMap((report) => [
-    Number(report.period.start.slice(0, 4)),
-    Number(lastDateOfPeriod(report.period.end).slice(0, 4))
-  ]);
-  if (year > Math.min(...years, year)) {
-    navigation.append(createLink("← " + (year - 1), archivePath(selectedPeriodKind, year - 1)));
-  }
-  if (year < Math.max(...years, currentYear)) {
-    navigation.append(createLink(year + 1 + " →", archivePath(selectedPeriodKind, year + 1)));
-  }
-
-  const section = createElement("section", undefined, "lines");
-  const reports = index
-    .filter(
-      (report) =>
-        report.period.kind === selectedPeriodKind &&
-        report.period.start < year + 1 + "-01-01" &&
-        report.period.end > year + "-01-01"
-    )
-    .sort((first, second) => second.period.start.localeCompare(first.period.start));
-
-  for (const report of reports) {
-    const item = createElement("div", undefined, "line");
-    const title = createElement("strong");
-    title.append(createLink(formatPeriodLabel(report.period), reportPath(selectedPeriodKind, report.period.start)));
-    item.append(
-      createSummaryRow(title, formatNumber(report.total.n) + " ohitusta"),
-      createThresholdRow(report.total),
-      createElement("p", formatCoverage(report), "muted")
-    );
-    section.append(item);
-  }
-  if (!reports.length) {
-    section.append(createElement("p", "Ei tallennettuja tilastoja."));
-  }
-  reportContainer.replaceChildren(
-    createElement("h2", "Kehitys ja arkisto · " + year),
-    navigation,
-    createHistoricalTrend(index, year),
-    periodLinks,
-    createElement("h2", selectedPeriodKind === "week" ? "Viikkotilastot" : "Kuukausitilastot"),
-    section
-  );
-};
-
 const fetchJson = async (url) => {
   const response = await fetch(url);
   if (!response.ok) {
@@ -1268,11 +1085,11 @@ const loadPage = async () => {
     renderReport(await fetchJson(snapshotPath(selectedPeriodKind, requestedStart)));
     return;
   }
-  const index = await fetchJson("/data/v4/index.json");
   if (year && /^\d{4}$/.test(year)) {
-    renderArchive(index, Number(year));
+    await loadCalendarPage(undefined, false, year);
     return;
   }
+  const index = await fetchJson("/data/v4/index.json");
   const latest = index
     .filter((report) => report.period.kind === selectedPeriodKind)
     .sort((first, second) => second.period.start.localeCompare(first.period.start))[0];
@@ -1283,7 +1100,7 @@ const loadPage = async () => {
   }
 };
 
-renderMainNavigation(currentDate);
+if (selectedPeriodKind !== "calendar") renderCalendarReturn(currentDate);
 loadPage().catch((error) => {
   reportContainer.replaceChildren(
     createElement(

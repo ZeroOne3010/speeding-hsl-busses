@@ -157,6 +157,20 @@ const toDistribution = ({ histogram, ...counts }: DistributionAccumulator): Spee
   peakSpeeds: [...histogram.entries()].sort(([speedA], [speedB]) => speedA - speedB)
 });
 
+export const histogramQuantile = (histogram: SpeedHistogram, n: number, probability: number): number => {
+  const rank = (n - 1) * probability;
+  const speedAt = (index: number) => {
+    for (const [speed, count] of histogram) {
+      if (index < count) return speed;
+      index -= count;
+    }
+    throw new Error("Invalid speed histogram");
+  };
+  const lower = speedAt(Math.floor(rank));
+  return Math.round((lower + (speedAt(Math.ceil(rank)) - lower) * (rank % 1)) * 100) / 100;
+};
+
+
 const countPassing = (counts: PassingCounts, speedKph: number): void => {
   counts.n++;
   if (speedKph > 30) {
