@@ -10,6 +10,7 @@ import {
   getCompletedPeriodsSince,
   getLatestCompletedPeriod,
   getLocalDate,
+  histogramQuantile,
   readReports
 } from "./stats";
 import { inferMissingDirections } from "./stats-directions";
@@ -150,7 +151,13 @@ export const listSnapshots = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_DIR
 export const listSnapshotIndex = (dbPath: string, cacheDir = DEFAULT_STATS_CACHE_DIR) =>
   listSnapshotValues(dbPath, cacheDir, ({ period, total, daysObserved, daysInPeriod, excludedOutliers }) => {
     const { peakSpeeds, ...counts } = total;
-    return { period, total: counts, daysObserved, daysInPeriod, excludedOutliers };
+    return {
+      period,
+      total: { ...counts, p95: total.n >= 20 ? histogramQuantile(peakSpeeds, total.n, 0.95) : null },
+      daysObserved,
+      daysInPeriod,
+      excludedOutliers
+    };
   });
 
 /** Generate only missing completed periods. INSERT OR IGNORE never rewrites a snapshot. */

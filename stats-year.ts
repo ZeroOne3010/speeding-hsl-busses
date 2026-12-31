@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "fs";
 import path from "path";
-import { createPeriod, getLatestCompletedPeriod, StatsPeriod, StatsReport } from "./stats";
+import { createPeriod, getLatestCompletedPeriod, histogramQuantile, StatsPeriod, StatsReport } from "./stats";
 import { readScheduleReports, ScheduleCell, ScheduleSnapshot } from "./stats-schedule";
 
 export type YearPeriod = Omit<StatsPeriod, "kind"> & { kind: "year" };
@@ -34,25 +34,12 @@ export const getLatestCompletedYear = (now = Date.now()): YearPeriod => {
   return createYearPeriod(year + "-01-01");
 };
 
-const quantile = (histogram: [number, number][], n: number, probability: number): number => {
-  const rank = (n - 1) * probability;
-  const speedAt = (index: number) => {
-    for (const [speed, count] of histogram) {
-      if (index < count) return speed;
-      index -= count;
-    }
-    throw new Error("Invalid speed histogram");
-  };
-  const lower = speedAt(Math.floor(rank));
-  return Math.round((lower + (speedAt(Math.ceil(rank)) - lower) * (rank % 1)) * 100) / 100;
-};
-
 const summarize = (n: number, over30: number, over33: number, histogram: [number, number][]): SpeedSummary => ({
   n,
   over30,
   over33,
-  median: n >= 5 ? quantile(histogram, n, 0.5) : null,
-  p95: n >= 20 ? quantile(histogram, n, 0.95) : null
+  median: n >= 5 ? histogramQuantile(histogram, n, 0.5) : null,
+  p95: n >= 20 ? histogramQuantile(histogram, n, 0.95) : null
 });
 
 export const createYearSnapshot = (

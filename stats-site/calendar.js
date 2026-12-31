@@ -20,24 +20,120 @@ const postUrl = (postId) => "https://bsky.app/profile/puksunbussit.bluesky.bot/p
 const reportLinks = (date, reports, years) => {
   const links = createElement("nav");
   links.setAttribute("aria-label", "Tilastot");
+  const month = firstOfMonth(date);
   const starts = [
     ["week", mondayOf(date), "Viikko " + weekNumber(mondayOf(date))],
-    ["month", firstOfMonth(date), "Kuukausi"]
+    ["month", month, "Kuukausi"]
   ];
   for (const [kind, start, label] of starts) {
     if (reports.some((item) => item.period.kind === kind && item.period.start === start)) {
-      links.append(createLink(label, reportPath(kind, start)));
+      links.append(createLink(label, reportPath(kind, start, month)));
     }
   }
   const year = date.slice(0, 4) + "-01-01";
   if (years.some((item) => item.period.start === year))
-    links.append(createLink("Vuosi " + year.slice(0, 4), reportPath("year", year)));
+    links.append(createLink("Vuosi " + year.slice(0, 4), reportPath("year", year, month)));
   return links;
 };
 
+const createWeeklyTrend = (month, weeks, title, unit, valueFor, ticks, color) => {
+  const section = createElement("div", undefined, "calendar-trend");
+  section.append(createElement("h3", title));
+  const values = weeks.map((report) => report ? valueFor(report) : null);
+  if (!values.some((value) => value !== null)) {
+    section.append(createElement("p", "Ei riittävästi viikkotilastoja.", "muted"));
+    return section;
+  }
+  const width = 560, height = 190;
+  const left = 44, right = 18, top = 18, bottom = 32;
+  const baseline = height - bottom;
+  const firstMonday = mondayOf(month.slice(0, 4) + "-01-01");
+  const daysSinceStart = (date) => (parseDate(date) - parseDate(firstMonday)) / 86400000;
+  const weekWidth = (width - left - right) / weeks.length;
+  const x = (week) => left + week * weekWidth;
+  const y = (value) => baseline - (value - ticks[0]) * (baseline - top) / (ticks[ticks.length - 1] - ticks[0]);
+  const chart = createSvgElement("svg", {
+    viewBox: "0 0 " + width + " " + height,
+    role: "group",
+    "aria-label": title + " · " + month.slice(0, 4),
+    class: "speed-chart"
+  });
+  chart.append(createSvgElement("rect", {
+    x: x(daysSinceStart(month) / 7), y: top,
+    width: (daysSinceStart(shiftMonth(month, 1)) - daysSinceStart(month)) / 7 * weekWidth,
+    height: baseline - top, fill: "var(--track)"
+  }));
+  for (const tick of ticks) {
+    chart.append(
+      createSvgElement("line", { x1: left, y1: y(tick), x2: width - right, y2: y(tick), class: "chart-grid" }),
+      createSvgElement("text", { x: left - 6, y: y(tick) + 5, "text-anchor": "end" }, tick)
+    );
+  }
+  chart.append(createSvgElement("text", { x: left + 4, y: 13 }, unit));
+  const monthLabels = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC", month: "short" });
+  for (let offset = 0; offset < 12; offset += 2) {
+    const date = shiftMonth(month.slice(0, 4) + "-01-01", offset);
+    chart.append(createSvgElement("text", {
+      x: x(daysSinceStart(date) / 7), y: height - 8, "text-anchor": "start"
+    }, monthLabels.format(parseDate(date))));
+  }
+  let line = "";
+  let previousWeek = -2;
+  const points = [];
+  values.forEach((value, week) => {
+    if (value === null) return;
+    const report = weeks[week];
+    const cx = x(week + 0.5), cy = y(value);
+    line += (week === previousWeek + 1 ? " L " : " M ") + cx + " " + cy;
+    previousWeek = week;
+    const label = formatPeriodLabel(report.period) + " · " + formatNumber(value) + " " + unit;
+    const link = createSvgElement("a", {
+      href: reportPath("week", report.period.start, month),
+      "aria-label": label,
+      class: "trend-week"
+    });
+    link.append(
+      createSvgElement("title", {}, label + " · " + formatCoverage(report)),
+      createSvgElement("rect", { x: x(week), y: top, width: weekWidth, height: baseline - top, fill: "transparent" }),
+      createSvgElement("circle", {
+        cx, cy, r: 3.5, fill: report.daysObserved < report.daysInPeriod ? "var(--surface)" : color,
+        stroke: color, "stroke-width": 1.5
+      })
+    );
+    points.push(link);
+  });
+  chart.append(createSvgElement("path", { d: line, stroke: color, "stroke-width": 2.5, fill: "none" }), ...points);
+  section.append(chart);
+  return section;
+};
+
+const createCalendarTrends = (month, reports) => {
+  const year = month.slice(0, 4);
+  const weeksByStart = new Map(reports.filter(({ period }) => period.kind === "week").map((report) => [report.period.start, report]));
+  const weeks = [];
+  const end = (Number(year) + 1) + "-01-01";
+  for (let start = mondayOf(year + "-01-01"); start < end; start = addDays(start, 7)) {
+    weeks.push(weeksByStart.get(start));
+  }
+  const p95Values = weeks.flatMap((report) => Number.isFinite(report?.total.p95) ? [report.total.p95] : []);
+  const firstTick = Math.floor(Math.min(...p95Values, 40) / 5) * 5;
+  const lastTick = Math.ceil(Math.max(...p95Values, 50) / 5) * 5;
+  const p95Ticks = [];
+  for (let tick = firstTick; tick <= lastTick; tick += 5) p95Ticks.push(tick);
+  const section = createElement("section", undefined, "lines calendar-trends");
+  section.append(
+    createElement("h2", "Kehitys · " + year),
+    createElement("p", "Valittu kuukausi on korostettu. Avaa viikkotilasto valitsemalla piste. Ontto piste = vajaa mittausviikko.", "muted"),
+    createWeeklyTrend(month, weeks, "Yli 33 km/h", "%", (report) => report.total.n >= MIN_PASSINGS_TO_DISPLAY ? percentage(report.total.over33, report.total.n) : null, [0, 25, 50, 75, 100], "var(--chart-limit)"),
+    createWeeklyTrend(month, weeks, "P95-huippunopeus", "km/h", (report) => report.total.n >= MIN_PASSINGS_FOR_P95 && Number.isFinite(report.total.p95) ? report.total.p95 : null, p95Ticks, "var(--chart-north)"),
+    createElement("p", "33 km/h = 10 % yli rajoituksen. P95: 95 % ohituksista enintään tämä huippunopeus.", "muted")
+  );
+  return section;
+};
+
 const renderCalendar = (month, index, reports, years, data) => {
-  renderPeriodNavigation(Number(month.slice(0, 4)), false);
-  const nav = createElement("nav");
+  periodNavigation.replaceChildren();
+  const nav = createElement("nav", undefined, "calendar-navigation");
   nav.setAttribute("aria-label", "Kalenterikuukausi");
   if (month > index.months[0]) nav.append(createLink("← Edellinen", calendarPath(shiftMonth(month, -1))));
   nav.append(createLink("Uusin", calendarPath(index.months[index.months.length - 1])));
@@ -57,7 +153,7 @@ const renderCalendar = (month, index, reports, years, data) => {
   const title = createElement("h2");
   const label = formatPeriodLabel({ kind: "month", start: month, end });
   if (reports.some((r) => r.period.kind === "month" && r.period.start === month)) {
-    title.append(createLink(label, reportPath("month", month)));
+    title.append(createLink(label, reportPath("month", month, month)));
   } else title.textContent = label;
   const section = createElement("section", undefined, "lines calendar-section");
   const grid = createElement("div", undefined, "calendar-grid");
@@ -68,7 +164,7 @@ const renderCalendar = (month, index, reports, years, data) => {
   for (let monday = mondayOf(month); monday < end; monday = addDays(monday, 7)) {
     const number = String(weekNumber(monday));
     const week = reports.some((r) => r.period.kind === "week" && r.period.start === monday)
-      ? createLink(number, reportPath("week", monday))
+      ? createLink(number, reportPath("week", monday, month))
       : createElement("span", number);
     week.className = "calendar-week";
     week.title = "Viikko " + number;
@@ -85,13 +181,6 @@ const renderCalendar = (month, index, reports, years, data) => {
         cell.className = "calendar-day";
         cell.append(createElement("strong", String(Number(date.slice(-2)))));
         cell.append(createElement("small", formatNumber(day.n || day.posted), day.n ? "" : "posts-only"));
-        if (day.n) {
-          const bar = createElement("span", undefined, "calendar-speed");
-          const fill = createElement("i");
-          fill.style.width = percentage(day.over33, day.n) + "%";
-          bar.append(fill);
-          cell.append(bar);
-        }
         cell.title =
           formatDate(date) +
           " · " +
@@ -107,28 +196,27 @@ const renderCalendar = (month, index, reports, years, data) => {
   section.append(
     createElement(
       "p",
-      "Valitse päivä nähdäksesi bussit ja Bluesky-julkaisut. Viikkonumero avaa viikkotilaston.",
+      "Valitse päivä nähdäksesi bussit ja Bluesky-julkaisut. Viikkonumero avaa viikkotilaston, kuukauden nimi kuukausitilaston, jos tilasto on valmis.",
       "muted"
     ),
     grid,
     createElement(
       "p",
-      "Päivän pienempi luku: ohituksia, tai Bluesky-julkaisuja (sininen), jos mittauksia ei ole tallennettu. Punainen palkki: osuus yli 33 km/h.",
+      "Päivän pienempi luku: ohituksia, tai Bluesky-julkaisuja (sininen), jos mittauksia ei ole tallennettu.",
       "muted"
     )
   );
   const year = month.slice(0, 4) + "-01-01";
   if (years.some((item) => item.period.start === year))
-    nav.append(createLink("Vuosi " + year.slice(0, 4), reportPath("year", year)));
-  reportContainer.replaceChildren(title, nav, section);
+    nav.append(createLink("Vuosi " + year.slice(0, 4), reportPath("year", year, month)));
+  reportContainer.replaceChildren(title, nav, section, createCalendarTrends(month, reports));
 };
 
 const renderDayArchive = (day, index, reports, years) => {
-  renderPeriodNavigation(Number(day.date.slice(0, 4)), false);
+  renderCalendarReturn(day.date);
   const nav = createElement("nav");
   nav.setAttribute("aria-label", "Päivä");
   if (day.date > index.first) nav.append(createLink("← Edellinen", dayPath(addDays(day.date, -1))));
-  nav.append(createLink("Kalenteri", calendarPath(firstOfMonth(day.date))));
   if (day.date < index.last) nav.append(createLink("Seuraava →", dayPath(addDays(day.date, 1))));
   const valid = day.passings.filter((row) => row[3] > 0 && row[3] <= SPEED_RANGE_MAXIMUM);
   const rows = [
@@ -253,7 +341,7 @@ const renderDayArchive = (day, index, reports, years) => {
   );
 };
 
-const loadCalendarPage = async (requestedStart, dayMode) => {
+const loadCalendarPage = async (requestedStart, dayMode, archiveYear) => {
   const [index, reports, years] = await Promise.all([
     fetchJson("/data/day-v1/index.json"),
     fetchJson("/data/v4/index.json"),
@@ -272,7 +360,7 @@ const loadCalendarPage = async (requestedStart, dayMode) => {
     });
     renderDayArchive(day, index, reports, years);
   } else {
-    const month = requestedStart || index.months[index.months.length - 1];
+    const month = requestedStart || [...index.months].reverse().find((start) => start.startsWith(archiveYear || "")) || index.months[index.months.length - 1];
     if (!/^\d{4}-\d{2}-01$/.test(month)) throw new Error("404");
     const data = await fetchJson("/data/calendar-v1/" + month + ".json").catch((error) => {
       if (error.message !== "404") throw error;
