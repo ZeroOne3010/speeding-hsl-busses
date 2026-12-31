@@ -110,7 +110,7 @@ describe("building labels and values", () => {
   });
 
   it("should fill in several multi-second gaps", () => {
-    const startTimestamp = 1664571601;
+    const startTimestamp = baseTimestamp;
     const labelsAndValues: [string[], (number | null)[], string[], boolean[]] = buildLabelsAndValues([
       { speed: 10, timestamp: startTimestamp, offsetFromSchedule: -240, doorsOpen: false },
       // missing three seconds
