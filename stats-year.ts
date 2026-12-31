@@ -5,7 +5,15 @@ import { createPeriod, getLatestCompletedPeriod, histogramQuantile, StatsPeriod,
 import { readScheduleReports, ScheduleCell, ScheduleSnapshot } from "./stats-schedule";
 
 export type YearPeriod = Omit<StatsPeriod, "kind"> & { kind: "year" };
-type SpeedSummary = { n: number; over30: number; over33: number; median: number | null; p95: number | null };
+type SpeedSummary = {
+  n: number;
+  over30: number;
+  over33: number;
+  p25: number | null;
+  median: number | null;
+  p75: number | null;
+  p95: number | null;
+};
 type MonthSummary = SpeedSummary & { start: string; daysObserved: number; daysInPeriod: number };
 export type YearSnapshot = {
   schemaVersion: 1;
@@ -38,7 +46,9 @@ const summarize = (n: number, over30: number, over33: number, histogram: [number
   n,
   over30,
   over33,
+  p25: n >= 5 ? histogramQuantile(histogram, n, 0.25) : null,
   median: n >= 5 ? histogramQuantile(histogram, n, 0.5) : null,
+  p75: n >= 5 ? histogramQuantile(histogram, n, 0.75) : null,
   p95: n >= 20 ? histogramQuantile(histogram, n, 0.95) : null
 });
 
