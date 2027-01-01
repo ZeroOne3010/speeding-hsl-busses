@@ -5,30 +5,38 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Puksun bussit · Tilastot</title>
     <script src="/theme.js"></script>
-    <link rel="stylesheet" href="/stats.css?v=13" />
+    <script defer src="/language.js?v=1"></script>
+    <link rel="stylesheet" href="/stats.css?v=14" />
     <script defer src="/schedule-grid.js?v=2"></script>
     <script defer src="/year-overview.js?v=1"></script>
-    <script defer src="/calendar.js?v=4"></script>
-    <script defer src="/stats.js?v=12"></script>
+    <script defer src="/calendar.js?v=5"></script>
+    <script defer src="/stats.js?v=13"></script>
   </head>
   <body>
     <main>
       <header>
         <p class="muted">ESKOLANTIE · 30 KM/H</p>
         <h1><a href="/">Puksun bussit</a></h1>
-        <p>Bussien mitatut nopeudet Pukinmäessä · <a href="https://bsky.app/profile/puksunbussit.bluesky.bot">Seuraa Blueskyssä</a></p>
-        <p class="muted">Lähde: HSL:n ajoneuvopaikannus. Ohitus on yksi tallennettu mittaussarja, jonka suurinta nopeutta tilastoidaan.</p>
-        <fieldset id="theme-options" class="theme-switch">
-          <legend>Teema</legend>
-          <label><input type="radio" name="theme" value="system" checked /> Järjestelmä</label>
-          <label><input type="radio" name="theme" value="light" /> Vaalea</label>
-          <label><input type="radio" name="theme" value="dark" /> Tumma</label>
-        </fieldset>
+        <p><span data-en="Measured bus speeds in Pukinmäki">Bussien mitatut nopeudet Pukinmäessä</span> · <a href="https://bsky.app/profile/puksunbussit.bluesky.bot" data-en="Follow on Bluesky">Seuraa Blueskyssä</a></p>
+        <p class="muted" data-en="Source: HSL vehicle positioning. A passing is one recorded series of measurements; the statistics use its peak speed.">Lähde: HSL:n ajoneuvopaikannus. Ohitus on yksi tallennettu mittaussarja, jonka suurinta nopeutta tilastoidaan.</p>
+        <div class="header-preferences">
+          <fieldset id="language-options" class="preference-switch">
+            <legend data-en="Language">Kieli</legend>
+            <label lang="fi"><input type="radio" name="language" value="fi" checked /> Suomi</label>
+            <label lang="en"><input type="radio" name="language" value="en" /> English</label>
+          </fieldset>
+          <fieldset id="theme-options" class="preference-switch">
+            <legend data-en="Theme">Teema</legend>
+            <label><input type="radio" name="theme" value="system" checked /> <span data-en="System">Järjestelmä</span></label>
+            <label><input type="radio" name="theme" value="light" /> <span data-en="Light">Vaalea</span></label>
+            <label><input type="radio" name="theme" value="dark" /> <span data-en="Dark">Tumma</span></label>
+          </fieldset>
+        </div>
       </header>
-      <nav id="modes" aria-label="Kalenteriin"></nav>
+      <nav id="modes" aria-label="Kalenteriin" data-en-aria-label="Back to calendar"></nav>
       <div id="report" aria-live="polite">Ladataan tilastoja…</div>
-      <noscript>Tilastojen näyttäminen edellyttää JavaScriptiä.</noscript>
-      <footer class="muted">
+      <noscript>Tilastojen näyttäminen edellyttää JavaScriptiä. Statistics require JavaScript.</noscript>
+      <footer class="muted" data-en="A passing is one recorded series of measurements, not one unique bus. Speed is the highest recorded reading during the passing. Passings with fewer than ten observations and certain anomalous readings are not recorded. The figures do not cover all bus traffic and are not official speeding measurements. Direction is based on the recorded direction of travel or, for older measurements, the north–south displacement of GPS positions. Ambiguous directions are marked as unknown. Source: HSL vehicle positioning.">
         Yksi ohitus on yksi tallennettu mittaussarja, ei yksi eri bussi. Nopeus on ohituksen suurin kirjattu mittaus.
         Alle kymmenen mittauspisteen ohituksia ja eräitä poikkeavia havaintoja ei tallenneta. Luvut eivät kata kaikkea
         bussiliikennettä, eivätkä ne ole virallisia ylinopeusmittauksia. Suunta perustuu tallennettuun ajosuuntaan tai

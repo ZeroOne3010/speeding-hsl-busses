@@ -5,6 +5,7 @@ import path from "path";
 const SITE_FILES: Record<string, { fileName: string; contentType: string }> = {
   "/": { fileName: "index.html", contentType: "text/html; charset=utf-8" },
   "/theme.js": { fileName: "theme.js", contentType: "text/javascript; charset=utf-8" },
+  "/language.js": { fileName: "language.js", contentType: "text/javascript; charset=utf-8" },
   "/stats.js": { fileName: "stats.js", contentType: "text/javascript; charset=utf-8" },
   "/schedule-grid.js": { fileName: "schedule-grid.js", contentType: "text/javascript; charset=utf-8" },
   "/year-overview.js": { fileName: "year-overview.js", contentType: "text/javascript; charset=utf-8" },

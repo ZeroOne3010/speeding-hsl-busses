@@ -13,17 +13,18 @@ const selectedPeriodKind = ["week", "month", "year", "calendar", "day"].includes
   ? requestedPeriod
   : query.has("year") || query.has("start") ? "week" : "calendar";
 const reportContainer = document.getElementById("report");
+reportContainer.textContent = translate("Ladataan tilastoja…", "Loading statistics…");
 const periodNavigation = document.getElementById("modes");
-const dateFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC" });
-const monthFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC", month: "long", year: "numeric" });
-const numberFormat = new Intl.NumberFormat("fi-FI", { maximumFractionDigits: 1 });
+const dateFormat = new Intl.DateTimeFormat(locale, { timeZone: "UTC" });
+const monthFormat = new Intl.DateTimeFormat(locale, { timeZone: "UTC", month: "long", year: "numeric" });
+const numberFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
 const localDateFormat = new Intl.DateTimeFormat("en-CA", {
   timeZone: HELSINKI_TIME_ZONE,
   year: "numeric",
   month: "2-digit",
   day: "2-digit"
 });
-const localHourFormat = new Intl.DateTimeFormat("fi-FI", {
+const localHourFormat = new Intl.DateTimeFormat(locale, {
   timeZone: HELSINKI_TIME_ZONE,
   hour: "2-digit",
   minute: "2-digit",
@@ -73,17 +74,17 @@ const formatNumber = (value) => numberFormat.format(value);
 const percentage = (passingCount, total) => (total ? (100 * passingCount) / total : 0);
 const formatPercentage = (passingCount, total) => (total ? formatNumber(percentage(passingCount, total)) + " %" : "–");
 const reportPath = (kind, startDate, calendarMonth) =>
-  "/?period=" + kind + (startDate ? "&start=" + startDate : "") + (calendarMonth ? "&calendar=" + calendarMonth : "");
+  "/?period=" + kind + (startDate ? "&start=" + startDate : "") + (calendarMonth ? "&calendar=" + calendarMonth : "") + (language === "en" ? "&lang=en" : "");
 const returnMonth = /^\d{4}-(0[1-9]|1[0-2])-01$/.test(query.get("calendar")) ? query.get("calendar") : undefined;
 const snapshotPath = (kind, startDate) => "/data/v4/" + kind + "/" + startDate + ".json";
 const formatCoverage = (report) =>
-  "Mittauksia " +
+  translate("Mittauksia ", "Measurements on ") +
   report.daysObserved +
   "/" +
   report.daysInPeriod +
-  " päivältä." +
+  translate(" päivältä.", " days.") +
   (report.excludedOutliers
-    ? " Mittausvirheiden vuoksi hylättyjä ohituksia: " + formatNumber(report.excludedOutliers) + "."
+    ? translate(" Mittausvirheiden vuoksi hylättyjä ohituksia: ", " Passings excluded due to measurement errors: ") + formatNumber(report.excludedOutliers) + "."
     : "");
 
 const createElement = (tagName, text, className) => {
@@ -107,7 +108,7 @@ const createLink = (text, url, current = false) => {
 };
 
 const renderCalendarReturn = (date) => {
-  periodNavigation.replaceChildren(createLink("← Kalenteri", calendarPath(returnMonth || firstOfMonth(date))));
+  periodNavigation.replaceChildren(createLink(translate("← Kalenteri", "← Calendar"), calendarPath(returnMonth || firstOfMonth(date))));
 };
 
 const createSummaryRow = (title, detail) => {
@@ -118,8 +119,8 @@ const createSummaryRow = (title, detail) => {
 
 const createThresholdRow = (counts) => {
   const row = createSummaryRow(
-    createElement("span", "Yli 30: " + formatPercentage(counts.over30, counts.n)),
-    "Yli 33: " + formatPercentage(counts.over33, counts.n)
+    createElement("span", translate("Yli 30: ", "Over 30: ") + formatPercentage(counts.over30, counts.n)),
+    translate("Yli 33: ", "Over 33: ") + formatPercentage(counts.over33, counts.n)
   );
   row.classList.add("muted");
   return row;
@@ -179,7 +180,7 @@ const calculateQuantile = (histogram, probability) => {
 const createSpeedRange = (histogram, scaleMaximum) => {
   const range = createElement("div", undefined, "speed-range");
   if (!histogram.length) {
-    range.append(createElement("span", "Ei mittauksia", "muted"));
+    range.append(createElement("span", translate("Ei mittauksia", "No measurements"), "muted"));
     return range;
   }
 
@@ -193,7 +194,7 @@ const createSpeedRange = (histogram, scaleMaximum) => {
     formatNumber(minimum) +
     " · Q1 " +
     formatNumber(lowerQuartile) +
-    " · Mediaani " +
+    translate(" · Mediaani ", " · Median ") +
     formatNumber(median) +
     " · Q3 " +
     formatNumber(upperQuartile) +
@@ -220,9 +221,9 @@ const createSpeedRange = (histogram, scaleMaximum) => {
     track,
     createElement(
       "span",
-      "Mediaani " +
+      translate("Mediaani ", "Median ") +
         formatNumber(median) +
-        " km/h · keskimmäiset 50 %: " +
+        translate(" km/h · keskimmäiset 50 %: ", " km/h · middle 50%: ") +
         formatNumber(lowerQuartile) +
         "–" +
         formatNumber(upperQuartile),
@@ -243,10 +244,10 @@ const createRangeLegend = (scaleMaximum) => {
   legend.append(
     createElement(
       "p",
-      "Laatikko = keskimmäiset 50 %, viivat = pienin ja suurin arvo, mediaani = pystyviiva, katkoviiva = 30 km/h.",
+      translate("Laatikko = keskimmäiset 50 %, viivat = pienin ja suurin arvo, mediaani = pystyviiva, katkoviiva = 30 km/h.", "Box = middle 50%, whiskers = minimum and maximum, vertical line = median, dashed line = 30 km/h."),
       "muted"
     ),
-    createElement("p", "Asteikko 0–" + scaleMaximum + " km/h", "muted"),
+    createElement("p", translate("Asteikko 0–", "Scale 0–") + scaleMaximum + " km/h", "muted"),
     axis
   );
   return legend;
@@ -306,7 +307,7 @@ const createSpeedChart = (series) => {
   const chart = createSvgElement("svg", {
     viewBox: "0 0 " + width + " " + height,
     role: "img",
-    "aria-label": "Ohitusten mediaani ja 95. prosenttipiste kellonajan mukaan",
+    "aria-label": translate("Ohitusten mediaani ja 95. prosenttipiste kellonajan mukaan", "Median and 95th percentile of peak speeds by time of day"),
     class: "speed-chart"
   });
   for (let speed = 0; speed <= scaleMaximum; speed += 10) {
@@ -353,12 +354,12 @@ const createSpeedChart = (series) => {
               " · " +
               hour +
               ":00 · " +
-              (metric === "median" ? "Mediaani" : "P95") +
+              (metric === "median" ? translate("Mediaani", "Median") : "P95") +
               " " +
               formatNumber(value) +
               " km/h (" +
               hours[hour].n +
-              " ohitusta)"
+              translate(" ohitusta)", " passings)")
           )
         );
         chart.append(point);
@@ -405,7 +406,7 @@ const createHeatmapLegend = () => {
     legend.append(item);
   });
   const sparseHours = createElement("span");
-  sparseHours.append(createElement("i", "×", "heatmap-no-data"), "Alle 5 ohitusta");
+  sparseHours.append(createElement("i", "×", "heatmap-no-data"), translate("Alle 5 ohitusta", "Fewer than 5 passings"));
   legend.append(sparseHours);
   return legend;
 };
@@ -414,7 +415,7 @@ const createSpeedHeatmap = ({ label, color, hours }, speedAxisMaximum) => {
   const container = createElement("div", undefined, "heatmap-panel");
   const heading = createElement("strong", label);
   heading.style.color = color;
-  const detail = createElement("p", "Valitse ruutu nähdäksesi ohitusten määrän.", "muted heatmap-detail");
+  const detail = createElement("p", translate("Valitse ruutu nähdäksesi ohitusten määrän.", "Select a cell to see the number of passings."), "muted heatmap-detail");
   detail.setAttribute("aria-live", "polite");
   const width = 480,
     height = 380;
@@ -430,7 +431,7 @@ const createSpeedHeatmap = ({ label, color, hours }, speedAxisMaximum) => {
   const chart = createSvgElement("svg", {
     viewBox: "0 0 " + width + " " + height,
     role: "img",
-    "aria-label": label + ": ohitusten nopeusjakauma kellonajan mukaan",
+    "aria-label": label + translate(": ohitusten nopeusjakauma kellonajan mukaan", ": distribution of peak speeds by time of day"),
     class: "speed-heatmap"
   });
 
@@ -463,7 +464,7 @@ const createSpeedHeatmap = ({ label, color, hours }, speedAxisMaximum) => {
           height: baseline - top,
           class: "heatmap-no-data"
         },
-        label + " · " + hourLabel + " · " + formatNumber(n) + " ohitusta, ei riittävästi mittauksia"
+        label + " · " + hourLabel + " · " + formatNumber(n) + translate(" ohitusta, ei riittävästi mittauksia", " passings, insufficient measurements")
       );
       chart.append(
         createSvgElement(
@@ -481,11 +482,11 @@ const createSpeedHeatmap = ({ label, color, hours }, speedAxisMaximum) => {
     }
     for (const [bin, count] of binPeakSpeeds(peakSpeeds)) {
       const sharePercent = percentage(count, n);
-      const shareLabel = sharePercent < 0.1 ? "<0,1" : formatNumber(sharePercent);
+      const shareLabel = sharePercent < 0.1 ? translate("<0,1", "<0.1") : formatNumber(sharePercent);
       const speedBinLabel = bin + "–<" + (bin + 1) + " km/h";
       const passingCount = formatNumber(count) + "/" + formatNumber(n);
       const description =
-        label + " · " + hourLabel + " · " + speedBinLabel + ": " + passingCount + " ohitusta (" + shareLabel + " %)";
+        label + " · " + hourLabel + " · " + speedBinLabel + ": " + passingCount + translate(" ohitusta (", " passings (") + shareLabel + " %)";
       addHeatmapCell(
         {
           x: hourX(hour),
@@ -552,10 +553,10 @@ const createSpeedHeatmaps = (series) => {
   const panels = createElement("div", undefined, "heatmap-panels");
   for (const direction of series) panels.append(createSpeedHeatmap(direction, speedAxisMaximum));
   section.append(
-    createElement("h3", "Nopeusjakauma kellonajan mukaan"),
+    createElement("h3", translate("Nopeusjakauma kellonajan mukaan", "Speed distribution by time of day")),
     createElement(
       "p",
-      "Väri kertoo, kuinka suuri osuus kyseisen tunnin ohituksista osuu yhden km/h:n nopeusluokkaan. Katkoviiva = 30 km/h.",
+      translate("Väri kertoo, kuinka suuri osuus kyseisen tunnin ohituksista osuu yhden km/h:n nopeusluokkaan. Katkoviiva = 30 km/h.", "The colour shows the share of passings in each 1 km/h speed bin during that hour. Dashed line = 30 km/h."),
       "muted"
     ),
     createHeatmapLegend(),
@@ -566,12 +567,12 @@ const createSpeedHeatmaps = (series) => {
 
 const createSpeedTable = (series) => {
   const details = createElement("details");
-  details.append(createElement("summary", "Näytä tuntikohtaiset luvut"));
+  details.append(createElement("summary", translate("Näytä tuntikohtaiset luvut", "Show hourly figures")));
   const table = createElement("table", undefined, "speed-table");
   const heading = createElement("tr");
-  heading.append(createElement("th", "Klo"));
+  heading.append(createElement("th", translate("Klo", "Time")));
   for (const { label } of series) {
-    const th = createElement("th", label + " · n / mediaani / P95");
+    const th = createElement("th", label + translate(" · n / mediaani / P95", " · n / median / P95"));
     heading.append(th);
   }
   const head = createElement("thead");
@@ -623,23 +624,23 @@ const createSelect = (id, label, options) => {
 
 const renderTimeOfDay = (report) => {
   const section = createElement("section", undefined, "lines");
-  const lineFilter = createSelect("speed-line", "Linja", [
-    ["", "Kaikki linjat"],
+  const lineFilter = createSelect("speed-line", translate("Linja", "Route"), [
+    ["", translate("Kaikki linjat", "All routes")],
     ...report.lines.filter((line) => line.n >= MIN_PASSINGS_TO_DISPLAY).map((line) => [line.line, line.line])
   ]);
-  const directionFilter = createSelect("speed-direction", "Suunta", [
-    ["all", "Kaikki suunnat"],
-    ["compare", "Vertaa suuntia"],
-    ["N", "Pohjoiseen"],
-    ["S", "Etelään"],
-    ["unknown", "Tuntematon"]
+  const directionFilter = createSelect("speed-direction", translate("Suunta", "Direction"), [
+    ["all", translate("Kaikki suunnat", "All directions")],
+    ["compare", translate("Vertaa suuntia", "Compare directions")],
+    ["N", translate("Pohjoiseen", "Northbound")],
+    ["S", translate("Etelään", "Southbound")],
+    ["unknown", translate("Tuntematon", "Unknown")]
   ]);
   const controls = createElement("div", undefined, "chart-filters");
   controls.append(lineFilter.container, directionFilter.container);
   const content = createElement("div");
   section.append(
-    createElement("h2", "Nopeus kellonajan mukaan"),
-    createElement("p", "Ohituksen suurin nopeus alkamisajan mukaan (Suomen aika).", "muted"),
+    createElement("h2", translate("Nopeus kellonajan mukaan", "Speed by time of day")),
+    createElement("p", translate("Ohituksen suurin nopeus alkamisajan mukaan (Suomen aika).", "Peak speed by the start time of each passing (Finnish time)."), "muted"),
     controls,
     content
   );
@@ -650,7 +651,7 @@ const renderTimeOfDay = (report) => {
     );
     const direction = directionFilter.select.value;
     const directions = direction === "compare" ? ["N", "S"] : [direction];
-    const labels = { all: "Kaikki suunnat", N: "Pohjoiseen", S: "Etelään", unknown: "Tuntematon" };
+    const labels = { all: translate("Kaikki suunnat", "All directions"), N: translate("Pohjoiseen", "Northbound"), S: translate("Etelään", "Southbound"), unknown: translate("Tuntematon", "Unknown") };
     const colors = {
       all: "var(--chart-north)",
       N: "var(--chart-north)",
@@ -663,16 +664,16 @@ const renderTimeOfDay = (report) => {
       ...summarizeGroups(groups.filter((group) => dir === "all" || group.direction === dir))
     }));
     const legend = createElement("div", undefined, "chart-legend");
-    legend.setAttribute("aria-label", "Nopeudet km/h");
+    legend.setAttribute("aria-label", translate("Nopeudet km/h", "Speeds in km/h"));
     for (const { label, color, total } of series) {
       const item = createElement("div", undefined, "chart-series");
       const title = createElement("strong", label);
       title.style.color = color;
       item.append(
         title,
-        createElement("span", formatNumber(total.n) + " ohitusta"),
+        createElement("span", formatNumber(total.n) + translate(" ohitusta", " passings")),
         createLineLegendItem(
-          "Mediaani " + (total.median === null ? "–" : formatNumber(total.median)),
+          translate("Mediaani ", "Median ") + (total.median === null ? "–" : formatNumber(total.median)),
           color,
           "chart-median"
         ),
@@ -684,11 +685,11 @@ const renderTimeOfDay = (report) => {
       );
       legend.append(item);
     }
-    legend.append(createLineLegendItem("Nopeusrajoitus 30 km/h", "var(--chart-limit)", "chart-limit"));
+    legend.append(createLineLegendItem(translate("Nopeusrajoitus 30 km/h", "Speed limit 30 km/h"), "var(--chart-limit)", "chart-limit"));
     const unknownCount = summarizeGroups(groups.filter((group) => group.direction === "unknown")).total.n;
     const note = createElement(
       "p",
-      "P95: 95 % ohituksista enintään tämä nopeus. Mediaani näytetään vähintään 5 ja P95 vähintään 20 ohituksen perusteella.",
+      translate("P95: 95 % ohituksista enintään tämä nopeus. Mediaani näytetään vähintään 5 ja P95 vähintään 20 ohituksen perusteella.", "P95: 95% of passings had a peak speed at or below this value. At least 5 passings are required for the median and 20 for P95."),
       "muted"
     );
     content.replaceChildren(legend, createSpeedChart(series), note);
@@ -696,13 +697,13 @@ const renderTimeOfDay = (report) => {
       content.append(
         createElement(
           "p",
-          "Tuntematon suunta: " + formatNumber(unknownCount) + " ohitusta (ei mukana vertailussa).",
+          translate("Tuntematon suunta: ", "Unknown direction: ") + formatNumber(unknownCount) + translate(" ohitusta (ei mukana vertailussa).", " passings (not included in comparison)."),
           "muted"
         )
       );
     }
     if (!series.some(({ hours }) => hours.some((hour) => hour.median !== null))) {
-      content.append(createElement("p", "Ei riittävästi mittauksia valitulle suodatukselle.", "muted"));
+      content.append(createElement("p", translate("Ei riittävästi mittauksia valitulle suodatukselle.", "Not enough measurements for the selected filter."), "muted"));
     }
     content.append(createSpeedTable(series), createSpeedHeatmaps(series));
   };
@@ -745,10 +746,10 @@ const createTrafficOverview = (report) => {
   const chart = createSvgElement("svg", {
     viewBox: "0 0 " + width + " " + height,
     role: "img",
-    "aria-label": "Tallennetut ohitukset " + (showDaily ? "päivittäin" : "tunneittain"),
+    "aria-label": translate("Tallennetut ohitukset ", "Recorded passings ") + (showDaily ? translate("päivittäin", "by day") : translate("tunneittain", "by hour")),
     class: "chronology"
   });
-  const detail = createElement("p", "Valitse pylväs nähdäksesi luvut.", "muted chart-detail");
+  const detail = createElement("p", translate("Valitse pylväs nähdäksesi luvut.", "Select a bar to see the figures."), "muted chart-detail");
   detail.setAttribute("aria-live", "polite");
   for (const count of new Set([0, Math.round(maximumCount / 2), maximumCount])) {
     chart.append(
@@ -791,7 +792,7 @@ const createTrafficOverview = (report) => {
     const heading = showDaily
       ? formatDate(bar.date)
       : formatDate(getLocalDate(bar.start * 1000)) + " " + localHourFormat.format(bar.start * 1000);
-    const description = heading + ": " + bar.n + " ohitusta, yli 30: " + bar.over30 + ", yli 33: " + bar.over33;
+    const description = heading + ": " + bar.n + translate(" ohitusta, yli 30: ", " passings, over 30: ") + bar.over30 + translate(", yli 33: ", ", over 33: ") + bar.over33;
     const group = createSvgElement("g", {});
     group.append(createSvgElement("title", {}, description));
     group.addEventListener("click", () => {
@@ -825,10 +826,10 @@ const createTrafficOverview = (report) => {
 
 const createHourlyDaySelector = (report) => {
   const container = createElement("details");
-  container.append(createElement("summary", "Näytä päiväkohtaiset tuntitiedot"));
+  container.append(createElement("summary", translate("Näytä päiväkohtaiset tuntitiedot", "Show hourly figures for a selected day")));
   const select = createElement("select");
   select.id = "hourly-day";
-  const label = createElement("label", "Tarkastele päivää: ");
+  const label = createElement("label", translate("Tarkastele päivää: ", "Select day: "));
   label.htmlFor = select.id;
   const detail = createElement("div");
 
@@ -860,13 +861,13 @@ const createHourlyDaySelector = (report) => {
       item.append(
         createSummaryRow(
           createElement("strong", localHourFormat.format(timestamp * 1000)),
-          formatNumber(hour?.n ?? 0) + " ohitusta"
+          formatNumber(hour?.n ?? 0) + translate(" ohitusta", " passings")
         )
       );
       if (hour) {
         item.append(createComplianceBar(hour), createThresholdRow(hour));
       } else {
-        item.append(createElement("p", "Ei tallennettuja ohituksia.", "muted"));
+        item.append(createElement("p", translate("Ei tallennettuja ohituksia.", "No recorded passings."), "muted"));
       }
       detail.append(item);
     }
@@ -880,12 +881,12 @@ const createHourlyDaySelector = (report) => {
 
 const renderTraffic = (report) => {
   const section = createElement("section", undefined, "lines");
-  const interval = report.period.kind === "month" ? "päivittäin" : "tunneittain";
+  const interval = report.period.kind === "month" ? translate("päivittäin", "by day") : translate("tunneittain", "by hour");
   section.append(
-    createElement("h2", "Ohitukset " + interval),
+    createElement("h2", translate("Ohitukset ", "Passings ") + interval),
     createElement(
       "p",
-      "Tallennetut ohitukset aikajärjestyksessä. Tyhjä kohta tarkoittaa, ettei ohituksia tallennettu.",
+      translate("Tallennetut ohitukset aikajärjestyksessä. Tyhjä kohta tarkoittaa, ettei ohituksia tallennettu.", "Recorded passings in chronological order. A gap means no passings were recorded."),
       "muted"
     ),
     createSpeedLegend(),
@@ -898,10 +899,10 @@ const renderTraffic = (report) => {
 const renderLineStats = (report, scaleMaximum) => {
   const section = createElement("section", undefined, "lines");
   section.append(
-    createElement("h2", "Linjoittain"),
+    createElement("h2", translate("Linjoittain", "By route")),
     createElement(
       "p",
-      "Vain linjat, joilla on vähintään viisi ohitusta jaksolla. Kaikki ohitukset ovat mukana kokonaisluvuissa.",
+      translate("Vain linjat, joilla on vähintään viisi ohitusta jaksolla. Kaikki ohitukset ovat mukana kokonaisluvuissa.", "Only routes with at least five passings in the period are shown. All passings are included in the totals."),
       "muted"
     ),
     createRangeLegend(scaleMaximum),
@@ -911,7 +912,7 @@ const renderLineStats = (report, scaleMaximum) => {
   for (const line of visibleLines) {
     const item = createElement("div", undefined, "line");
     item.append(
-      createSummaryRow(createElement("strong", "Linja " + line.line), formatNumber(line.n) + " ohitusta"),
+      createSummaryRow(createElement("strong", translate("Linja ", "Route ") + line.line), formatNumber(line.n) + translate(" ohitusta", " passings")),
       createComplianceBar(line),
       createThresholdRow(line),
       createSpeedRange(line.peakSpeeds, scaleMaximum)
@@ -919,7 +920,7 @@ const renderLineStats = (report, scaleMaximum) => {
     section.append(item);
   }
   if (!visibleLines.length) {
-    section.append(createElement("p", "Ei vähintään viittä ohitusta millään linjalla."));
+    section.append(createElement("p", translate("Ei vähintään viittä ohitusta millään linjalla.", "No route has at least five passings.")));
   }
   return section;
 };
@@ -927,24 +928,24 @@ const renderLineStats = (report, scaleMaximum) => {
 const renderSchedule = (period, annualSnapshot = null) => {
   const section = createElement("section", undefined, "lines");
   section.append(
-    createElement("h2", "Nopeus ja aikataulu"),
+    createElement("h2", translate("Nopeus ja aikataulu", "Speed and schedule adherence")),
     createElement(
       "p",
-      "Ohituksen huippunopeus ja aikataulutilanne huippunopeuden hetkellä. Linjat 61 ja 61N yhdessä.",
+      translate("Ohituksen huippunopeus ja aikataulutilanne huippunopeuden hetkellä. Linjat 61 ja 61N yhdessä.", "Peak speed and schedule adherence at the time of peak speed. Routes 61 and 61N are combined."),
       "muted"
     )
   );
-  const status = createElement("p", "Ladataan aikataulutilastoja…", "muted");
+  const status = createElement("p", translate("Ladataan aikataulutilastoja…", "Loading schedule statistics…"), "muted");
   section.append(status);
   const url = "/data/schedule-v1/" + period.kind + "/" + period.start + ".json";
   (annualSnapshot ? Promise.resolve(annualSnapshot) : fetchJson(url)).then((snapshot) => {
-    const metric = createSelect("schedule-metric", "Tunnusluku", [
-      ["median", "Mediaani"],
+    const metric = createSelect("schedule-metric", translate("Tunnusluku", "Metric"), [
+      ["median", translate("Mediaani", "Median")],
       ["p95", "P95"]
     ]);
     const grid = createElement("div", undefined, "schedule-grid-scroll");
     grid.tabIndex = 0;
-    grid.setAttribute("aria-label", "Nopeuskuvaajat, vieritettävissä sivusuunnassa");
+    grid.setAttribute("aria-label", translate("Nopeuskuvaajat, vieritettävissä sivusuunnassa", "Speed charts, scroll horizontally"));
     const render = () => {
       const dark = document.documentElement.dataset.theme === "dark";
       grid.innerHTML = createScheduleGrid(snapshot, metric.select.value, dark);
@@ -953,10 +954,10 @@ const renderSchedule = (period, annualSnapshot = null) => {
     const observer = new MutationObserver(render);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     status.replaceWith(metric.container, grid);
-    if (!annualSnapshot) section.append(createLink("Lataa aikataulutilastojen JSON", url));
+    if (!annualSnapshot) section.append(createLink(translate("Lataa aikataulutilastojen JSON", "Download schedule statistics JSON"), url));
     render();
   }).catch((error) => {
-    status.textContent = error.message === "404" ? "Aikataulutilastoja ei ole vielä tallennettu." : "Aikataulutilastot eivät ole saatavilla.";
+    status.textContent = error.message === "404" ? translate("Aikataulutilastoja ei ole vielä tallennettu.", "Schedule statistics have not been saved yet.") : translate("Aikataulutilastot eivät ole saatavilla.", "Schedule statistics are unavailable.");
   });
   return section;
 };
@@ -965,23 +966,23 @@ const renderReport = (report) => {
   const { period, total } = report;
   renderCalendarReturn(period.start);
   const navigation = createElement("nav");
-  navigation.setAttribute("aria-label", "Ajanjakso");
+  navigation.setAttribute("aria-label", translate("Ajanjakso", "Period"));
   navigation.append(
-    createLink("← Edellinen", reportPath(selectedPeriodKind, shiftPeriodStart(period.start, -1), returnMonth)),
-    createLink("Uusin jakso", reportPath(selectedPeriodKind, undefined, returnMonth))
+    createLink(translate("← Edellinen", "← Previous"), reportPath(selectedPeriodKind, shiftPeriodStart(period.start, -1), returnMonth)),
+    createLink(translate("Uusin jakso", "Latest period"), reportPath(selectedPeriodKind, undefined, returnMonth))
   );
   if (shiftPeriodStart(period.end, 1) <= currentDate) {
-    navigation.append(createLink("Seuraava →", reportPath(selectedPeriodKind, period.end, returnMonth)));
+    navigation.append(createLink(translate("Seuraava →", "Next →"), reportPath(selectedPeriodKind, period.end, returnMonth)));
   }
-  const download = createLink("Lataa JSON", snapshotPath(period.kind, period.start));
+  const download = createLink(translate("Lataa JSON", "Download JSON"), snapshotPath(period.kind, period.start));
   download.download = period.kind + "-" + period.start + ".json";
 
   const cards = createElement("section", undefined, "cards");
   for (const [title, value] of [
-    ["Ohituksia", formatNumber(total.n)],
-    ["Yli 30 km/h", formatPercentage(total.over30, total.n)],
-    ["Yli 33 km/h", formatPercentage(total.over33, total.n)],
-    ["Mediaani", total.n ? formatNumber(calculateQuantile(total.peakSpeeds, 0.5)) + " km/h" : "–"]
+    [translate("Ohituksia", "Passings"), formatNumber(total.n)],
+    [translate("Yli 30 km/h", "Over 30 km/h"), formatPercentage(total.over30, total.n)],
+    [translate("Yli 33 km/h", "Over 33 km/h"), formatPercentage(total.over33, total.n)],
+    [translate("Mediaani", "Median"), total.n ? formatNumber(calculateQuantile(total.peakSpeeds, 0.5)) + " km/h" : "–"]
   ]) {
     const card = createElement("div", title, "card");
     card.append(createElement("strong", value));
@@ -995,18 +996,18 @@ const renderReport = (report) => {
     createElement(
       "p",
       formatCoverage(report) +
-        (report.daysObserved < report.daysInPeriod ? " Aineisto saattaa olla puutteellinen." : "") +
-        (total.max === null ? "" : " Suurin mittaus: " + formatNumber(total.max) + " km/h."),
+        (report.daysObserved < report.daysInPeriod ? translate(" Aineisto saattaa olla puutteellinen.", " Data may be incomplete.") : "") +
+        (total.max === null ? "" : translate(" Suurin mittaus: ", " Highest recorded speed: ") + formatNumber(total.max) + " km/h."),
       "muted"
     ),
-    createElement("p", "33 km/h = 10 % yli rajoituksen.", "muted"),
+    createElement("p", translate("33 km/h = 10 % yli rajoituksen.", "33 km/h = 10% above the speed limit."), "muted"),
     renderSchedule(period),
     renderTimeOfDay(report),
     renderLineStats(report, SPEED_RANGE_MAXIMUM),
     renderTraffic(report),
     createElement(
       "p",
-      "Tilastot laadittu " + new Date(report.generatedAt).toLocaleString("fi-FI", { timeZone: HELSINKI_TIME_ZONE }),
+      translate("Tilastot laadittu ", "Statistics generated ") + new Date(report.generatedAt).toLocaleString(locale, { timeZone: HELSINKI_TIME_ZONE }),
       "muted"
     ),
     download
@@ -1018,40 +1019,40 @@ const renderYearReport = (report, index) => {
   const { period, total } = report;
   renderCalendarReturn(period.start);
   const navigation = createElement("nav");
-  navigation.setAttribute("aria-label", "Tilastovuosi");
+  navigation.setAttribute("aria-label", translate("Tilastovuosi", "Report year"));
   for (const item of [...index].reverse()) {
     navigation.append(createLink(item.period.start.slice(0, 4), reportPath("year", item.period.start, returnMonth), item.period.start === period.start));
   }
   const cards = createElement("section", undefined, "cards");
   for (const [title, value] of [
-    ["Ohituksia", formatNumber(total.n)],
-    ["Mediaani", total.median === null ? "–" : formatNumber(total.median) + " km/h"],
+    [translate("Ohituksia", "Passings"), formatNumber(total.n)],
+    [translate("Mediaani", "Median"), total.median === null ? "–" : formatNumber(total.median) + " km/h"],
     ["P95", total.p95 === null ? "–" : formatNumber(total.p95) + " km/h"],
-    ["Yli 33 km/h", formatPercentage(total.over33, total.n)]
+    [translate("Yli 33 km/h", "Over 33 km/h"), formatPercentage(total.over33, total.n)]
   ]) {
     const card = createElement("div", title, "card");
     card.append(createElement("strong", value));
     cards.append(card);
   }
   const overview = createElement("section", undefined, "lines");
-  overview.append(createElement("h2", "Nopeudet ja ohitukset kuukausittain"));
+  overview.append(createElement("h2", translate("Nopeudet ja ohitukset kuukausittain", "Monthly speeds and passings")));
   const grid = createElement("div", undefined, "schedule-grid-scroll");
   grid.tabIndex = 0;
-  grid.setAttribute("aria-label", "Vuosikuvaajat, vieritettävissä sivusuunnassa");
+  grid.setAttribute("aria-label", translate("Vuosikuvaajat, vieritettävissä sivusuunnassa", "Annual charts, scroll horizontally"));
   const render = () => {
     grid.innerHTML = createYearOverview(report, document.documentElement.dataset.theme === "dark", false);
   };
   new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   render();
   overview.append(grid);
-  const download = createLink("Lataa JSON", "/data/year-v1/" + period.start + ".json");
+  const download = createLink(translate("Lataa JSON", "Download JSON"), "/data/year-v1/" + period.start + ".json");
   download.download = "year-" + period.start + ".json";
   reportContainer.replaceChildren(
-    createElement("h2", "Vuosi " + period.start.slice(0, 4)),
+    createElement("h2", translate("Vuosi ", "Year ") + period.start.slice(0, 4)),
     navigation,
     cards,
-    createElement("p", formatCoverage(report) + (report.daysObserved < report.daysInPeriod ? " Aineisto saattaa olla puutteellinen." : ""), "muted"),
-    createElement("p", "33 km/h = 10 % yli rajoituksen. P95: 95 % ohituksista enintään tämä nopeus.", "muted"),
+    createElement("p", formatCoverage(report) + (report.daysObserved < report.daysInPeriod ? translate(" Aineisto saattaa olla puutteellinen.", " Data may be incomplete.") : ""), "muted"),
+    createElement("p", translate("33 km/h = 10 % yli rajoituksen. P95: 95 % ohituksista enintään tämä nopeus.", "33 km/h = 10% above the speed limit. P95: 95% of passings had a peak speed at or below this value."), "muted"),
     overview,
     renderSchedule(period, report),
     download
@@ -1077,7 +1078,7 @@ const loadPage = async () => {
     const index = await fetchJson("/data/year-v1/index.json");
     const selected = requestedStart ? index.find(({ period }) => period.start === requestedStart) : index[index.length - 1];
     if (selected) renderYearReport(await fetchJson(selected.url), index);
-    else reportContainer.replaceChildren(createElement("p", "Ei vielä tallennettuja vuositilastoja."));
+    else reportContainer.replaceChildren(createElement("p", translate("Ei vielä tallennettuja vuositilastoja.", "No annual reports saved yet.")));
     return;
   }
   if (requestedStart && /^\d{4}-\d{2}-\d{2}$/.test(requestedStart) && !year) {
@@ -1096,7 +1097,7 @@ const loadPage = async () => {
   if (latest) {
     renderReport(await fetchJson(latest.url));
   } else {
-    reportContainer.replaceChildren(createElement("p", "Ei tallennettuja tilastoja."));
+    reportContainer.replaceChildren(createElement("p", translate("Ei tallennettuja tilastoja.", "No reports saved.")));
   }
 };
 
@@ -1105,8 +1106,8 @@ loadPage().catch((error) => {
   reportContainer.replaceChildren(
     createElement(
       "p",
-      error.message === "404" ? "Tilastoa ei ole tallennettu." : "Tilastot eivät ole juuri nyt saatavilla."
+      error.message === "404" ? translate("Tilastoa ei ole tallennettu.", "No report has been saved for this period.") : translate("Tilastot eivät ole juuri nyt saatavilla.", "Statistics are temporarily unavailable.")
     ),
-    createLink("Avaa kalenteri", calendarPath())
+    createLink(translate("Avaa kalenteri", "Open calendar"), calendarPath())
   );
 });
