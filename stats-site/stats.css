@@ -64,7 +64,15 @@ header {
   border-bottom: 1px solid var(--border);
   margin-bottom: 20px;
 }
-.theme-switch {
+header p a {
+  white-space: nowrap;
+}
+.header-preferences {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+}
+.preference-switch {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 14px;
@@ -73,18 +81,18 @@ header {
   border: 0;
   font-size: 14px;
 }
-.theme-switch legend {
+.preference-switch legend {
   color: var(--muted);
   padding: 0;
   margin-bottom: 4px;
 }
-.theme-switch label {
+.preference-switch label {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   cursor: pointer;
 }
-.theme-switch input {
+.preference-switch input {
   margin: 0;
   accent-color: var(--accent);
 }
@@ -484,7 +492,7 @@ summary {
   align-items: flex-end;
 }
 .calendar-navigation .chart-filter {
-  flex-basis: 150px;
+  flex-basis: 185px;
 }
 .calendar-navigation select {
   font-size: 16px;

@@ -19,11 +19,11 @@ const postUrl = (postId) => "https://bsky.app/profile/puksunbussit.bluesky.bot/p
 
 const reportLinks = (date, reports, years) => {
   const links = createElement("nav");
-  links.setAttribute("aria-label", "Tilastot");
+  links.setAttribute("aria-label", translate("Tilastot", "Reports"));
   const month = firstOfMonth(date);
   const starts = [
-    ["week", mondayOf(date), "Viikko " + weekNumber(mondayOf(date))],
-    ["month", month, "Kuukausi"]
+    ["week", mondayOf(date), translate("Viikko ", "Week ") + weekNumber(mondayOf(date))],
+    ["month", month, translate("Kuukausi", "Month")]
   ];
   for (const [kind, start, label] of starts) {
     if (reports.some((item) => item.period.kind === kind && item.period.start === start)) {
@@ -32,7 +32,7 @@ const reportLinks = (date, reports, years) => {
   }
   const year = date.slice(0, 4) + "-01-01";
   if (years.some((item) => item.period.start === year))
-    links.append(createLink("Vuosi " + year.slice(0, 4), reportPath("year", year, month)));
+    links.append(createLink(translate("Vuosi ", "Year ") + year.slice(0, 4), reportPath("year", year, month)));
   return links;
 };
 
@@ -41,7 +41,7 @@ const createWeeklyTrend = (month, weeks, title, unit, valueFor, ticks, color) =>
   section.append(createElement("h3", title));
   const values = weeks.map((report) => report ? valueFor(report) : null);
   if (!values.some((value) => value !== null)) {
-    section.append(createElement("p", "Ei riittävästi viikkotilastoja.", "muted"));
+    section.append(createElement("p", translate("Ei riittävästi viikkotilastoja.", "Not enough weekly statistics."), "muted"));
     return section;
   }
   const width = 560, height = 190;
@@ -122,11 +122,11 @@ const createCalendarTrends = (month, reports) => {
   for (let tick = firstTick; tick <= lastTick; tick += 5) p95Ticks.push(tick);
   const section = createElement("section", undefined, "lines calendar-trends");
   section.append(
-    createElement("h2", "Kehitys · " + year),
-    createElement("p", "Valittu kuukausi on korostettu. Avaa viikkotilasto valitsemalla piste. Ontto piste = vajaa mittausviikko.", "muted"),
-    createWeeklyTrend(month, weeks, "Yli 33 km/h", "%", (report) => report.total.n >= MIN_PASSINGS_TO_DISPLAY ? percentage(report.total.over33, report.total.n) : null, [0, 25, 50, 75, 100], "var(--chart-limit)"),
-    createWeeklyTrend(month, weeks, "P95-huippunopeus", "km/h", (report) => report.total.n >= MIN_PASSINGS_FOR_P95 && Number.isFinite(report.total.p95) ? report.total.p95 : null, p95Ticks, "var(--chart-north)"),
-    createElement("p", "33 km/h = 10 % yli rajoituksen. P95: 95 % ohituksista enintään tämä huippunopeus.", "muted")
+    createElement("h2", translate("Kehitys · ", "Trends · ") + year),
+    createElement("p", translate("Valittu kuukausi on korostettu. Avaa viikkotilasto valitsemalla piste. Ontto piste = vajaa mittausviikko.", "The selected month is highlighted. Select a point to open its weekly report. Hollow point = incomplete week."), "muted"),
+    createWeeklyTrend(month, weeks, translate("Yli 33 km/h", "Over 33 km/h"), "%", (report) => report.total.n >= MIN_PASSINGS_TO_DISPLAY ? percentage(report.total.over33, report.total.n) : null, [0, 25, 50, 75, 100], "var(--chart-limit)"),
+    createWeeklyTrend(month, weeks, translate("P95-huippunopeus", "P95 peak speed"), "km/h", (report) => report.total.n >= MIN_PASSINGS_FOR_P95 && Number.isFinite(report.total.p95) ? report.total.p95 : null, p95Ticks, "var(--chart-north)"),
+    createElement("p", translate("33 km/h = 10 % yli rajoituksen. P95: 95 % ohituksista enintään tämä huippunopeus.", "33 km/h = 10% above the speed limit. P95: 95% of passings had a peak speed at or below this value."), "muted")
   );
   return section;
 };
@@ -134,14 +134,14 @@ const createCalendarTrends = (month, reports) => {
 const renderCalendar = (month, index, reports, years, data) => {
   periodNavigation.replaceChildren();
   const nav = createElement("nav", undefined, "calendar-navigation");
-  nav.setAttribute("aria-label", "Kalenterikuukausi");
-  if (month > index.months[0]) nav.append(createLink("← Edellinen", calendarPath(shiftMonth(month, -1))));
-  nav.append(createLink("Uusin", calendarPath(index.months[index.months.length - 1])));
+  nav.setAttribute("aria-label", translate("Kalenterikuukausi", "Calendar month"));
+  if (month > index.months[0]) nav.append(createLink(translate("← Edellinen", "← Previous"), calendarPath(shiftMonth(month, -1))));
+  nav.append(createLink(translate("Uusin", "Latest"), calendarPath(index.months[index.months.length - 1])));
   if (month < index.months[index.months.length - 1])
-    nav.append(createLink("Seuraava →", calendarPath(shiftMonth(month, 1))));
+    nav.append(createLink(translate("Seuraava →", "Next →"), calendarPath(shiftMonth(month, 1))));
   const monthPicker = createSelect(
     "calendar-month",
-    "Kuukausi",
+    translate("Kuukausi", "Month"),
     index.months.map((start) => [start, formatPeriodLabel({ kind: "month", start, end: shiftMonth(start, 1) })])
   );
   monthPicker.select.value = month;
@@ -158,7 +158,7 @@ const renderCalendar = (month, index, reports, years, data) => {
   const section = createElement("section", undefined, "lines calendar-section");
   const grid = createElement("div", undefined, "calendar-grid");
   const days = new Map(data.days.map((day) => [day.date, day]));
-  for (const heading of ["Vk", "Ma", "Ti", "Ke", "To", "Pe", "La", "Su"]) {
+  for (const heading of translate(["Vk", "Ma", "Ti", "Ke", "To", "Pe", "La", "Su"], ["Wk", "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"])) {
     grid.append(createElement("strong", heading, "calendar-header"));
   }
   for (let monday = mondayOf(month); monday < end; monday = addDays(monday, 7)) {
@@ -167,7 +167,7 @@ const renderCalendar = (month, index, reports, years, data) => {
       ? createLink(number, reportPath("week", monday, month))
       : createElement("span", number);
     week.className = "calendar-week";
-    week.title = "Viikko " + number;
+    week.title = translate("Viikko ", "Week ") + number;
     grid.append(week);
     for (let i = 0; i < 7; i++) {
       const date = addDays(monday, i);
@@ -185,9 +185,9 @@ const renderCalendar = (month, index, reports, years, data) => {
           formatDate(date) +
           " · " +
           formatNumber(day.n) +
-          " ohitusta · " +
+          translate(" ohitusta · ", " passings · ") +
           formatNumber(day.posted) +
-          " Bluesky-julkaisua";
+          translate(" Bluesky-julkaisua", " Bluesky posts");
         cell.setAttribute("aria-label", cell.title);
         grid.append(cell);
       }
@@ -196,28 +196,28 @@ const renderCalendar = (month, index, reports, years, data) => {
   section.append(
     createElement(
       "p",
-      "Valitse päivä nähdäksesi bussit ja Bluesky-julkaisut. Viikkonumero avaa viikkotilaston, kuukauden nimi kuukausitilaston, jos tilasto on valmis.",
+      translate("Valitse päivä nähdäksesi bussit ja Bluesky-julkaisut. Viikkonumero avaa viikkotilaston, kuukauden nimi kuukausitilaston, jos tilasto on valmis.", "Select a day to see buses and Bluesky posts. Select the week number or month name to open its report, if available."),
       "muted"
     ),
     grid,
     createElement(
       "p",
-      "Päivän pienempi luku: ohituksia, tai Bluesky-julkaisuja (sininen), jos mittauksia ei ole tallennettu.",
+      translate("Päivän pienempi luku: ohituksia, tai Bluesky-julkaisuja (sininen), jos mittauksia ei ole tallennettu.", "The smaller number is the count of passings, or Bluesky posts (blue) when measurements are unavailable."),
       "muted"
     )
   );
   const year = month.slice(0, 4) + "-01-01";
   if (years.some((item) => item.period.start === year))
-    nav.append(createLink("Vuosi " + year.slice(0, 4), reportPath("year", year, month)));
+    nav.append(createLink(translate("Vuosi ", "Year ") + year.slice(0, 4), reportPath("year", year, month)));
   reportContainer.replaceChildren(title, nav, section, createCalendarTrends(month, reports));
 };
 
 const renderDayArchive = (day, index, reports, years) => {
   renderCalendarReturn(day.date);
   const nav = createElement("nav");
-  nav.setAttribute("aria-label", "Päivä");
-  if (day.date > index.first) nav.append(createLink("← Edellinen", dayPath(addDays(day.date, -1))));
-  if (day.date < index.last) nav.append(createLink("Seuraava →", dayPath(addDays(day.date, 1))));
+  nav.setAttribute("aria-label", translate("Päivä", "Day"));
+  if (day.date > index.first) nav.append(createLink(translate("← Edellinen", "← Previous"), dayPath(addDays(day.date, -1))));
+  if (day.date < index.last) nav.append(createLink(translate("Seuraava →", "Next →"), dayPath(addDays(day.date, 1))));
   const valid = day.passings.filter((row) => row[3] > 0 && row[3] <= SPEED_RANGE_MAXIMUM);
   const rows = [
     ...day.passings.map(([time, route, direction, speed, post]) => ({
@@ -240,35 +240,35 @@ const renderDayArchive = (day, index, reports, years) => {
   ];
   const cards = createElement("section", undefined, "cards");
   for (const [title, value] of [
-    ["Ohituksia", formatNumber(valid.length)],
-    ["Bluesky-julkaisuja", formatNumber(new Set(rows.flatMap(({ post }) => (post ? [post] : []))).size)],
-    ["Yli 33 km/h", formatPercentage(valid.filter((row) => row[3] > 33).length, valid.length)]
+    [translate("Ohituksia", "Passings"), formatNumber(valid.length)],
+    [translate("Bluesky-julkaisuja", "Bluesky posts"), formatNumber(new Set(rows.flatMap(({ post }) => (post ? [post] : []))).size)],
+    [translate("Yli 33 km/h", "Over 33 km/h"), formatPercentage(valid.filter((row) => row[3] > 33).length, valid.length)]
   ]) {
     const card = createElement("div", title, "card");
     card.append(createElement("strong", value));
     cards.append(card);
   }
-  const line = createSelect("calendar-line", "Linja", [
-    ["", "Kaikki linjat"],
+  const line = createSelect("calendar-line", translate("Linja", "Route"), [
+    ["", translate("Kaikki linjat", "All routes")],
     ...[...new Set(rows.map(({ route }) => route))]
       .sort((a, b) => a.localeCompare(b, "fi", { numeric: true }))
       .map((route) => [route, route])
   ]);
-  const direction = createSelect("calendar-direction", "Suunta", [
-    ["", "Kaikki suunnat"],
-    ["N", "Pohjoiseen"],
-    ["S", "Etelään"],
-    ["?", "Tuntematon"]
+  const direction = createSelect("calendar-direction", translate("Suunta", "Direction"), [
+    ["", translate("Kaikki suunnat", "All directions")],
+    ["N", translate("Pohjoiseen", "Northbound")],
+    ["S", translate("Etelään", "Southbound")],
+    ["?", translate("Tuntematon", "Unknown")]
   ]);
-  const sort = createSelect("calendar-sort", "Järjestys", [
-    ["time", "Kellonaika"],
-    ["speed", "Nopeimmat ensin"]
+  const sort = createSelect("calendar-sort", translate("Järjestys", "Sort"), [
+    ["time", translate("Kellonaika", "Time")],
+    ["speed", translate("Nopeimmat ensin", "Fastest first")]
   ]);
   const controls = createElement("div", undefined, "chart-filters");
   controls.append(line.container, direction.container, sort.container);
   const results = createElement("div");
   const heading = createElement("div", undefined, "day-row day-heading");
-  for (const label of ["Klo", "Linja", "Suunta", "km/h", "Bluesky"]) heading.append(createElement("strong", label));
+  for (const label of [translate("Klo", "Time"), translate("Linja", "Route"), translate("Suunta", "Dir."), "km/h", "Bluesky"]) heading.append(createElement("strong", label));
   const render = () => {
     const filtered = rows.filter(
       (row) =>
@@ -287,7 +287,7 @@ const renderDayArchive = (day, index, reports, years) => {
       const time = createElement("span", row.time);
       const route = createElement("strong", row.route);
       const dir = createElement("span", row.direction === "N" ? "↑" : row.direction === "S" ? "↓" : "–");
-      dir.title = row.direction === "N" ? "Pohjoiseen" : row.direction === "S" ? "Etelään" : "Tuntematon suunta";
+      dir.title = row.direction === "N" ? translate("Pohjoiseen", "Northbound") : row.direction === "S" ? translate("Etelään", "Southbound") : translate("Tuntematon suunta", "Unknown direction");
       const speed = createElement(
         "span",
         row.speed === null
@@ -299,36 +299,36 @@ const renderDayArchive = (day, index, reports, years) => {
           : formatNumber(row.speed)
       );
       if (row.measured && (row.speed <= 0 || row.speed > SPEED_RANGE_MAXIMUM)) {
-        speed.title = "Hylätty mittaus";
+        speed.title = translate("Hylätty mittaus", "Rejected measurement");
         speed.classList.add("day-rejected");
       }
-      if (row.band === "near") speed.title = "Yli 30 ja enintään 33 km/h";
+      if (row.band === "near") speed.title = translate("Yli 30 ja enintään 33 km/h", "Over 30 and at most 33 km/h");
       if (!row.measured) {
-        time.title = "Vain Bluesky-julkaisu";
+        time.title = translate("Vain Bluesky-julkaisu", "Bluesky post only");
         time.classList.add("posts-only");
       }
       const link = row.post ? createLink("↗", postUrl(row.post)) : createElement("span", "–", "muted");
       if (row.post) {
-        link.setAttribute("aria-label", row.time + ", linja " + row.route + ": avaa Bluesky-julkaisu");
-        link.title = "Avaa Bluesky-julkaisu";
+        link.setAttribute("aria-label", row.time + translate(", linja ", ", route ") + row.route + translate(": avaa Bluesky-julkaisu", ": open Bluesky post"));
+        link.title = translate("Avaa Bluesky-julkaisu", "Open Bluesky post");
         link.target = "_blank";
         link.rel = "noopener noreferrer";
       }
       item.append(time, route, dir, speed, link);
       fragment.append(item);
     }
-    results.replaceChildren(createElement("p", formatNumber(filtered.length) + " tulosta", "muted"), heading, fragment);
+    results.replaceChildren(createElement("p", formatNumber(filtered.length) + translate(" tulosta", " results"), "muted"), heading, fragment);
   };
   for (const control of [line.select, direction.select, sort.select]) control.addEventListener("change", render);
   render();
   const section = createElement("section", undefined, "lines");
   section.append(
-    createElement("h2", "Bussit ja julkaisut"),
+    createElement("h2", translate("Bussit ja julkaisut", "Buses and posts")),
     controls,
     results,
     createElement(
       "p",
-      "Päivä = ohituksen alkamispäivä Suomen ajassa; kellonaika = huippunopeuden hetki. Sininen kellonaika = julkaisu, jota ei yhdistetty tietokantaan. Yliviivattu nopeus = hylätty mittaus.",
+      translate("Päivä = ohituksen alkamispäivä Suomen ajassa; kellonaika = huippunopeuden hetki. Sininen kellonaika = julkaisu, jota ei yhdistetty tietokantaan. Yliviivattu nopeus = hylätty mittaus.", "Day = date the passing started in Finnish time; time = time of peak speed. Blue time = post not linked to the database. Struck-through speed = rejected measurement."),
       "muted"
     )
   );
@@ -348,7 +348,7 @@ const loadCalendarPage = async (requestedStart, dayMode, archiveYear) => {
     fetchJson("/data/year-v1/index.json")
   ]);
   if (!index.months.length) {
-    reportContainer.replaceChildren(createElement("p", "Ei vielä tallennettuja päiviä."));
+    reportContainer.replaceChildren(createElement("p", translate("Ei vielä tallennettuja päiviä.", "No days saved yet.")));
     return;
   }
   if (dayMode) {
