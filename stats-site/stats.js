@@ -289,12 +289,10 @@ const summarizeGroups = (groups) => {
   return { total: summarizeHistogram(total), hours: hours.map(summarizeHistogram) };
 };
 
-const createSpeedChart = (series) => {
-  const scaleMaximum = Math.max(
-    60,
-    Math.ceil(Math.max(0, ...series.flatMap(({ hours }) => hours.map(({ median, p95 }) => p95 ?? median ?? 0))) / 10) *
-      10
-  );
+const createSpeedChart = (series, showP95 = true) => {
+  const metrics = showP95 ? ["median", "p95"] : ["median"];
+  const maximumSpeed = Math.max(0, ...series.flatMap(({ hours }) => hours.flatMap((hour) => metrics.map((metric) => hour[metric] ?? 0))));
+  const scaleMaximum = Math.max(60, Math.ceil(maximumSpeed / 10) * 10);
   const width = 560,
     height = 300;
   const left = 44,
@@ -307,7 +305,9 @@ const createSpeedChart = (series) => {
   const chart = createSvgElement("svg", {
     viewBox: "0 0 " + width + " " + height,
     role: "img",
-    "aria-label": translate("Ohitusten mediaani ja 95. prosenttipiste kellonajan mukaan", "Median and 95th percentile of peak speeds by time of day"),
+    "aria-label": showP95
+      ? translate("Ohitusten mediaani ja 95. prosenttipiste kellonajan mukaan", "Median and 95th percentile of peak speeds by time of day")
+      : translate("Huippunopeuksien mediaani kellonajan mukaan", "Median peak speed by time of day"),
     class: "speed-chart"
   });
   for (let speed = 0; speed <= scaleMaximum; speed += 10) {
@@ -331,7 +331,7 @@ const createSpeedChart = (series) => {
   chart.append(createSvgElement("text", { x: left + 4, y: 13 }, "km/h"));
 
   for (const { label, color, hours } of series) {
-    for (const metric of ["median", "p95"]) {
+    for (const metric of metrics) {
       let path = "",
         previousHour = -2;
       for (let hour = 0; hour < hours.length; hour++) {

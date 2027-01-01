@@ -212,6 +212,30 @@ const renderCalendar = (month, index, reports, years, data) => {
   reportContainer.replaceChildren(title, nav, section, createCalendarTrends(month, reports));
 };
 
+const createDailySpeedChart = (hours) => {
+  const section = createElement("section", undefined, "lines");
+  section.append(
+    createElement("h2", translate("Huippunopeuksien mediaani tunneittain", "Hourly median peak speed")),
+    createElement("p", translate("Kaikki linjat ja suunnat, huippunopeuden kellonajan mukaan (Suomen aika).", "All routes and directions, grouped by the time of peak speed (Finnish time)."), "muted")
+  );
+  if (hours.some(({ median }) => median !== null)) {
+    const color = "var(--chart-north)";
+    const legend = createElement("div", undefined, "chart-legend");
+    legend.append(
+      createLineLegendItem(translate("Mediaani", "Median"), color, "chart-median"),
+      createLineLegendItem(translate("Nopeusrajoitus 30 km/h", "Speed limit 30 km/h"), "var(--chart-limit)", "chart-limit")
+    );
+    section.append(
+      legend,
+      createSpeedChart([{ label: translate("Kaikki suunnat", "All directions"), color, hours }], false)
+    );
+  } else {
+    section.append(createElement("p", translate("Ei riittävästi mittauksia.", "Not enough measurements."), "muted"));
+  }
+  section.append(createElement("p", translate("Mediaani näytetään vähintään 5 ohituksen perusteella tunnissa.", "At least 5 passings per hour are required to show the median."), "muted"));
+  return section;
+};
+
 const renderDayArchive = (day, index, reports, years) => {
   renderCalendarReturn(day.date);
   const nav = createElement("nav");
@@ -219,6 +243,10 @@ const renderDayArchive = (day, index, reports, years) => {
   if (day.date > index.first) nav.append(createLink(translate("← Edellinen", "← Previous"), dayPath(addDays(day.date, -1))));
   if (day.date < index.last) nav.append(createLink(translate("Seuraava →", "Next →"), dayPath(addDays(day.date, 1))));
   const valid = day.passings.filter((row) => row[3] > 0 && row[3] <= SPEED_RANGE_MAXIMUM);
+  const { total, hours } = summarizeGroups(valid.map(([time, , , speed]) => ({
+    hour: Number(time.slice(0, 2)),
+    peakSpeeds: [[speed, 1]]
+  })));
   const rows = [
     ...day.passings.map(([time, route, direction, speed, post]) => ({
       time,
@@ -242,7 +270,8 @@ const renderDayArchive = (day, index, reports, years) => {
   for (const [title, value] of [
     [translate("Ohituksia", "Passings"), formatNumber(valid.length)],
     [translate("Bluesky-julkaisuja", "Bluesky posts"), formatNumber(new Set(rows.flatMap(({ post }) => (post ? [post] : []))).size)],
-    [translate("Yli 33 km/h", "Over 33 km/h"), formatPercentage(valid.filter((row) => row[3] > 33).length, valid.length)]
+    [translate("Yli 33 km/h", "Over 33 km/h"), formatPercentage(valid.filter((row) => row[3] > 33).length, valid.length)],
+    [translate("Mediaani", "Median"), total.median === null ? "–" : formatNumber(total.median) + " km/h"]
   ]) {
     const card = createElement("div", title, "card");
     card.append(createElement("strong", value));
@@ -337,6 +366,7 @@ const renderDayArchive = (day, index, reports, years) => {
     nav,
     cards,
     reportLinks(day.date, reports, years),
+    createDailySpeedChart(hours),
     section
   );
 };
