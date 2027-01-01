@@ -210,7 +210,7 @@ test("first eligible end date prevents posting historical periods on initial ena
     [["week", "2026-12-28"]]
   );
   assert.deepEqual(
-    getPublishablePeriods(first, Date.parse("2026-12-31T22:15:00Z"), true).map((p) => [p.kind, p.end]),
+    getPublishablePeriods(first, Date.parse("2026-12-31T22:15:00Z"), "2027-01-01").map((p) => [p.kind, p.end]),
     [
       ["week", "2026-12-28"],
       ["month", "2027-01-01"]
@@ -219,6 +219,17 @@ test("first eligible end date prevents posting historical periods on initial ena
   assert.throws(() => getPublishablePeriods("2026-02-30"));
   const firstWeekly = "2027-01-04";
   assert.deepEqual(getPublishablePeriods(firstWeekly, Date.parse("2026-12-31T22:15:00Z")), []);
+  const firstMonthly = "2027-01-01";
+  assert.deepEqual(getPublishablePeriods(firstWeekly, Date.parse("2026-12-31T22:14:59Z"), firstMonthly), []);
+  assert.deepEqual(
+    getPublishablePeriods(firstWeekly, Date.parse("2026-12-31T22:15:00Z"), firstMonthly).map((p) => [p.kind, p.end]),
+    [["month", "2027-01-01"]]
+  );
+  assert.deepEqual(
+    getPublishablePeriods(firstWeekly, Date.parse("2027-01-03T22:15:00Z"), firstMonthly).map((p) => [p.kind, p.end]),
+    [["week", "2027-01-04"], ["month", "2027-01-01"]]
+  );
+  assert.throws(() => getPublishablePeriods(firstWeekly, Date.now(), "2027-02-30"));
   assert.deepEqual(getPublishablePeriods(firstWeekly, Date.parse("2027-01-03T22:15:00Z")).map((p) => [p.kind, p.end]), [["week", "2027-01-04"]]);
   assert.deepEqual(getPublishablePeriods(firstWeekly, Date.parse("2027-02-01T10:00:00Z")).map((p) => p.kind), ["week"]);
 });
@@ -288,6 +299,12 @@ test("publishing never duplicates a report on a fresh client and does not post e
     const { byteStart, byteEnd } = record.facets[0].index;
     assert.equal(Buffer.from(record.text).subarray(byteStart, byteEnd).toString(), record.facets[0].features[0].uri);
     assert.equal(record.embed.$type, "app.bsky.embed.images");
+    const monthlyTag = record.facets.find((facet) => facet.features[0].tag === "PuksunBussit_kuukausitilasto")!;
+    assert.ok(monthlyTag);
+    assert.equal(Buffer.from(record.text).subarray(monthlyTag.index.byteStart, monthlyTag.index.byteEnd).toString(), "#PuksunBussit_kuukausitilasto");
+    assert.match(record.text, /Mediaani 33 km\/h, P95 –/);
+    assert.doesNotMatch(record.text, /Yli 30 km\/h/);
+    assert.ok(Array.from(record.text).length <= 300);
 
     const week = createPeriod("week", "2026-11-02");
     const weeklyReport = { ...report, period: week };

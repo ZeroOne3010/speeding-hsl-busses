@@ -8,7 +8,8 @@ import {
   StatsReport,
   parseDate,
   addDays,
-  getLatestCompletedPeriod
+  getLatestCompletedPeriod,
+  histogramQuantile
 } from "./stats";
 import { DEFAULT_STATS_CACHE_DIR, loadSnapshot } from "./stats-store";
 import { ScheduleSnapshot, loadScheduleSnapshot } from "./stats-schedule";
@@ -26,6 +27,8 @@ const monthFormat = new Intl.DateTimeFormat("fi-FI", { timeZone: "UTC", month: "
 const percentage = (passingCount: number, total: number): number => (total ? (100 * passingCount) / total : 0);
 const formatPercentage = (passingCount: number, total: number): string =>
   total ? numberFormat.format(percentage(passingCount, total)) + " %" : "–";
+
+const formatSpeed = (value: number | null): string => value === null ? "–" : numberFormat.format(value) + " km/h";
 
 const formatPeriodLabel = (period: StatsPeriod): string => {
   if (period.kind === "month") {
@@ -45,20 +48,15 @@ const formatCoverage = (report: Pick<StatsReport, "daysObserved" | "daysInPeriod
 export const createSummaryText = (report: StatsReport, baseUrl: string): string => {
   const { period, total } = report;
   const title = (period.kind === "week" ? "Viikko " : "") + formatPeriodLabel(period);
-  const speedLimitText = `Yli 30 km/h: ${formatPercentage(total.over30, total.n)}; yli 33 km/h: ${formatPercentage(
-    total.over33,
-    total.n
-  )}.`;
-  const hashtag = period.kind === "week" ? "\n#PuksunBussit_viikkotilasto" : "";
-  return `${title}: ${numberFormat.format(total.n)} ohitusta. ${speedLimitText} ${formatCoverage(
-    report
-  )}\n${getReportUrl(period, baseUrl)}${hashtag}`;
+  const median = total.n >= 5 ? histogramQuantile(total.peakSpeeds, total.n, 0.5) : null;
+  const p95 = total.n >= 20 ? histogramQuantile(total.peakSpeeds, total.n, 0.95) : null;
+  const hashtag = period.kind === "week" ? "#PuksunBussit_viikkotilasto" : "#PuksunBussit_kuukausitilasto";
+  return `${title}: ${numberFormat.format(total.n)} ohitusta. Mediaani ${formatSpeed(median)}, P95 ${formatSpeed(p95)}. Yli 33 km/h: ${formatPercentage(total.over33, total.n)}. ${formatCoverage(report)}\n${getReportUrl(period, baseUrl)}\n${hashtag}`;
 };
 
 export const createYearSummaryText = (report: YearSnapshot, baseUrl: string): string => {
   const { period, total } = report;
-  const speed = (value: number | null) => value === null ? "–" : numberFormat.format(value) + " km/h";
-  return `Vuosi ${period.start.slice(0, 4)}: ${numberFormat.format(total.n)} ohitusta. Mediaani ${speed(total.median)}, P95 ${speed(total.p95)}. Yli 33 km/h: ${formatPercentage(total.over33, total.n)}. ${formatCoverage(report)}\n${getReportUrl(period, baseUrl)}\n#PuksunBussit_vuositilasto`;
+  return `Vuosi ${period.start.slice(0, 4)}: ${numberFormat.format(total.n)} ohitusta. Mediaani ${formatSpeed(total.median)}, P95 ${formatSpeed(total.p95)}. Yli 33 km/h: ${formatPercentage(total.over33, total.n)}. ${formatCoverage(report)}\n${getReportUrl(period, baseUrl)}\n#PuksunBussit_vuositilasto`;
 };
 
 // Feed posts require timestamp identifiers (TIDs). Reserve the last three clock IDs
@@ -165,10 +163,15 @@ export const publishYearReport = async (
 };
 
 // End dates are the first local dates after completed periods.
-export const getPublishablePeriods = (firstEndDate: string, now = Date.now(), includeMonthly = false): StatsPeriod[] => {
-  parseDate(firstEndDate);
-  const kinds = includeMonthly ? PERIOD_KINDS : (["week"] as const);
-  return kinds.map((kind) => getLatestCompletedPeriod(kind, now)).filter((period) => period.end >= firstEndDate);
+export const getPublishablePeriods = (firstWeekEndDate: string, now = Date.now(), firstMonthEndDate?: string): StatsPeriod[] => {
+  const firstEndDates = { week: firstWeekEndDate, month: firstMonthEndDate };
+  return PERIOD_KINDS.flatMap((kind) => {
+    const firstEndDate = firstEndDates[kind];
+    if (!firstEndDate) return [];
+    parseDate(firstEndDate);
+    const period = getLatestCompletedPeriod(kind, now);
+    return period.end >= firstEndDate ? [period] : [];
+  });
 };
 
 export const getPublishableYear = (firstEndDate: string, now = Date.now()): YearPeriod | null => {
@@ -182,11 +185,12 @@ export const startStatsPublisher = (
   username: string,
   password: string,
   baseUrl: string,
-  firstEndDate: string,
-  includeMonthly = false,
+  firstWeekEndDate: string,
+  firstMonthEndDate?: string,
   firstYearEndDate?: string
 ): NodeJS.Timeout => {
-  parseDate(firstEndDate);
+  parseDate(firstWeekEndDate);
+  if (firstMonthEndDate) parseDate(firstMonthEndDate);
   if (firstYearEndDate) parseDate(firstYearEndDate);
   let publishing = false;
   const lastPublishedPeriod = new Map<PeriodKind | "year", string>();
@@ -196,7 +200,7 @@ export const startStatsPublisher = (
     }
     publishing = true;
     try {
-      const reports = getPublishablePeriods(firstEndDate, Date.now(), includeMonthly)
+      const reports = getPublishablePeriods(firstWeekEndDate, Date.now(), firstMonthEndDate)
         .filter((period) => lastPublishedPeriod.get(period.kind) !== period.start)
         .flatMap((period) => {
           const report = loadSnapshot(dbPath, period.kind, period.start);

@@ -73,4 +73,4 @@ Open http://localhost:3000. Export JSON files with `node dist/stats-export.js /p
 
 The collector exports report and calendar JSONs into `stats-public/` beside the database (override with `STATS_PUBLIC_DIR`). HTTP serves only static files. New passing records include peak time and the Bluesky post ID when publishing succeeds.
 
-On Fly.io, the site runs on port 3000. For weekly Bluesky summaries, set `STATS_PUBLIC_URL`, `STATS_POST_FROM` (first eligible end date, YYYY-MM-DD) and `STATS_POST_ENABLED=true`. Monthly summaries are optional (`STATS_POST_MONTHLY=true`); yearly summaries use `STATS_POST_YEARLY_FROM` (first eligible year end, YYYY-MM-DD).
+On Fly.io, the site runs on port 3000. For weekly Bluesky summaries, set `STATS_PUBLIC_URL`, `STATS_POST_FROM` (first eligible end date, YYYY-MM-DD) and `STATS_POST_ENABLED=true`. Monthly and yearly summaries are optional; set `STATS_POST_MONTHLY_FROM` and `STATS_POST_YEARLY_FROM` to their first eligible end dates.

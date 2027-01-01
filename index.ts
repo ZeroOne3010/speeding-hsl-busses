@@ -80,10 +80,10 @@ if (statsPublisherEnabled) {
     try {
       startStatsPublisher(
         sqliteDbPath, user, password, statsPublicUrl, statsPostFrom,
-        process.env.STATS_POST_MONTHLY === "true", process.env.STATS_POST_YEARLY_FROM
+        process.env.STATS_POST_MONTHLY_FROM, process.env.STATS_POST_YEARLY_FROM
       );
     } catch (error) {
-      console.error("Stats publisher disabled: invalid STATS_POST_FROM", error);
+      console.error("Stats publisher disabled: invalid summary start date", error);
     }
   } else {
     console.error("Stats publisher disabled: missing credentials, STATS_PUBLIC_URL or STATS_POST_FROM");
